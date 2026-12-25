@@ -218,8 +218,15 @@ final class ModelManager: ObservableObject {
         try Task.checkCancellation()
         guard !didFinishInitialModelScan, let task = initialModelScanTask else { return }
 
-        let scan = try await InitialModelScanWaiter.value(of: task)
-        finishInitialModelScan(with: scan)
+        // Iterating a stream lets a cancelled caller leave while the shared scan keeps running.
+        let (scans, continuation) = AsyncStream<ModelDirectoryScan>.makeStream()
+        Task.detached {
+            continuation.yield(await task.value)
+            continuation.finish()
+        }
+        for await scan in scans {
+            finishInitialModelScan(with: scan)
+        }
         try Task.checkCancellation()
     }
     
@@ -637,56 +644,6 @@ final class ModelManager: ObservableObject {
 }
 
 // MARK: - Model Validation
-
-private final class InitialModelScanWaiter: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<ModelDirectoryScan, Error>?
-    private var result: Result<ModelDirectoryScan, Error>?
-
-    static func value(
-        of task: Task<ModelDirectoryScan, Never>
-    ) async throws -> ModelDirectoryScan {
-        let waiter = InitialModelScanWaiter()
-        Task.detached {
-            let scan = await task.value
-            waiter.resolve(.success(scan))
-        }
-
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                waiter.install(continuation)
-            }
-        } onCancel: {
-            waiter.resolve(.failure(CancellationError()))
-        }
-    }
-
-    private func install(
-        _ continuation: CheckedContinuation<ModelDirectoryScan, Error>
-    ) {
-        lock.lock()
-        if let result {
-            lock.unlock()
-            continuation.resume(with: result)
-        } else {
-            self.continuation = continuation
-            lock.unlock()
-        }
-    }
-
-    private func resolve(_ result: Result<ModelDirectoryScan, Error>) {
-        lock.lock()
-        guard self.result == nil else {
-            lock.unlock()
-            return
-        }
-        self.result = result
-        let continuation = continuation
-        self.continuation = nil
-        lock.unlock()
-        continuation?.resume(with: result)
-    }
-}
 
 struct ModelDirectoryScan: Sendable {
     let downloadedModels: [DownloadedModel]
