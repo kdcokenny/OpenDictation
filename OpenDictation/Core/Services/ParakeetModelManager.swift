@@ -129,15 +129,10 @@ final class ParakeetModelManager: ObservableObject {
         version: ParakeetModelVersion
     ) async throws {
         do {
-            let models = try await withTaskCancellationHandler {
-                try await preparation.task.value
-            } onCancel: {
-                preparation.task.cancel()
-            }
+            let models = try await preparation.task.value
             guard !preparation.task.isCancelled else {
                 throw CancellationError()
             }
-            try Task.checkCancellation()
 
             guard isCurrent(preparation, for: version) else { return }
             preparedModels[version] = models
@@ -145,9 +140,7 @@ final class ParakeetModelManager: ObservableObject {
             preparations.removeValue(forKey: version)
             modelOperationInProgress = false
         } catch {
-            let wasCancelled = Task.isCancelled
-                || preparation.task.isCancelled
-                || error is CancellationError
+            let wasCancelled = preparation.task.isCancelled || error is CancellationError
             guard isCurrent(preparation, for: version) else {
                 if wasCancelled { throw CancellationError() }
                 throw error
