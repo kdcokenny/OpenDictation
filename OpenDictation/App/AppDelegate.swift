@@ -103,16 +103,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         
         guard let button = statusItem?.button else { return }
-        // Use custom menu bar icon (template image for automatic light/dark mode adaptation)
-        if let icon = NSImage(named: "MenuBarIcon") {
-            icon.size = NSSize(width: 18, height: 18)
-            icon.isTemplate = true
-            icon.accessibilityDescription = "Open Dictation"
-            button.image = icon
-        } else {
-            // Fallback to SF Symbol if custom icon not found
-            button.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Open Dictation")
-        }
+        // The asset catalog marks the icon as a template, so it adapts to light and dark menu bars.
+        let icon = NSImage(resource: .menuBarIcon)
+        icon.size = NSSize(width: 18, height: 18)
+        icon.accessibilityDescription = "Open Dictation"
+        button.image = icon
         
         let menu = NSMenu()
         
@@ -134,43 +129,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         lastErrorItem.isHidden = true
         menu.addItem(lastErrorItem)
 
-        let checkForUpdatesItem = NSMenuItem(
-            title: "Check for Updates…",
-            action: #selector(checkForUpdates),
-            keyEquivalent: ""
-        )
-        checkForUpdatesItem.target = self
-        menu.addItem(checkForUpdatesItem)
-        
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(NSMenuItem.separator())
-        
-        let recentItem = NSMenuItem(
-            title: "Recent...",
-            action: #selector(openRecent),
-            keyEquivalent: ""
-        )
-        recentItem.target = self
-        menu.addItem(recentItem)
-
+        menu.addItem(withTitle: "Recent...", action: #selector(openRecent), keyEquivalent: "").target = self
         menu.addItem(NSMenuItem.separator())
-
-        let settingsItem = NSMenuItem(
-            title: "Settings…",
-            action: #selector(openSettings),
-            keyEquivalent: ","
-        )
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-        
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(NSMenuItem.separator())
-        
-        let quitItem = NSMenuItem(
-            title: "Quit Open Dictation",
-            action: #selector(quitApp),
-            keyEquivalent: "q"
-        )
-        quitItem.target = self
-        menu.addItem(quitItem)
+        menu.addItem(withTitle: "Quit Open Dictation", action: #selector(quitApp), keyEquivalent: "q").target = self
         
         statusItem?.menu = menu
     }
@@ -734,13 +699,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Switch to regular activation policy to allow keyboard input
         NSApp.setActivationPolicy(.regular)
         
-        // If window already exists, bring it to front properly (boring.notch pattern)
-        if let window = settingsWindow, window.isVisible {
-            NSApp.activate(ignoringOtherApps: true)
-            window.orderFrontRegardless()
-            window.makeKeyAndOrderFront(nil)
-            return
-        }
+        if activateIfVisible(settingsWindow) { return }
         
         // Create settings window hosting SwiftUI SettingsView
         let settingsView = SettingsView()
@@ -755,28 +714,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.delegate = self  // To detect when window closes
         
         settingsWindow = window
-        
-        // Show window with proper ordering (boring.notch pattern)
-        // orderFrontRegardless forces window to front even when app is in accessory mode
-        window.orderFrontRegardless()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        
-        // Force window to front after activation for reliable focus
-        DispatchQueue.main.async {
-            window.makeKeyAndOrderFront(nil)
-        }
+        present(window)
     }
     
     @objc private func openRecent() {
         NSApp.setActivationPolicy(.regular)
 
-        if let window = recentWindow, window.isVisible {
-            NSApp.activate(ignoringOtherApps: true)
-            window.orderFrontRegardless()
-            window.makeKeyAndOrderFront(nil)
-            return
-        }
+        if activateIfVisible(recentWindow) { return }
 
         let recentView = RecentDictationsView(history: DictationHistoryService.shared)
         let hostingController = NSHostingController(rootView: recentView)
@@ -791,11 +735,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.delegate = self
 
         recentWindow = window
+        present(window)
+    }
 
+    private func activateIfVisible(_ window: NSWindow?) -> Bool {
+        // If window already exists, bring it to front properly (boring.notch pattern)
+        guard let window, window.isVisible else { return false }
+        NSApp.activate(ignoringOtherApps: true)
+        window.orderFrontRegardless()
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+
+    private func present(_ window: NSWindow) {
+        // Show window with proper ordering (boring.notch pattern)
+        // orderFrontRegardless forces window to front even when app is in accessory mode
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-
+        
+        // Force window to front after activation for reliable focus
         DispatchQueue.main.async {
             window.makeKeyAndOrderFront(nil)
         }
@@ -804,15 +763,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - NSWindowDelegate
     
     func windowWillClose(_ notification: Notification) {
-        guard let closedWindow = notification.object as? NSWindow,
-              closedWindow == settingsWindow || closedWindow == recentWindow else { return }
-
-        if closedWindow == settingsWindow {
-            settingsWindow = nil
-        }
-        if closedWindow == recentWindow {
-            recentWindow = nil
-        }
+        let closedWindow = notification.object as? NSWindow
+        if closedWindow === settingsWindow { settingsWindow = nil }
+        if closedWindow === recentWindow { recentWindow = nil }
         
         // Switch back to accessory mode (menu bar only, no Dock icon)
         DispatchQueue.main.async {
