@@ -49,9 +49,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var transcriptionAudioURLs: [UUID: URL] = [:]
     private var heldHotkeySessionID: UUID?
     
-    /// App activation observer token (for cleanup)
-    private var appActivationObserver: NSObjectProtocol?
-    
     // MARK: - NSApplicationDelegate
     
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -95,28 +92,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         cleanupAllSessionWork()
 
-        // Remove observers
-        NotificationCenter.default.removeObserver(
-            self,
-            name: NSApplication.didChangeScreenParametersNotification,
-            object: nil
-        )
-        
-        // Remove app activation observer
-        if let observer = appActivationObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(observer)
-            appActivationObserver = nil
-        }
-        
         // Restore volume if still ducked (safety net)
         audioFeedbackService?.restoreVolume()
         textInsertionService.restoreClipboard()
         dictationHistoryService?.cleanupRetainedAudio()
-        notchPanel?.destroy()
-        notchPanel = nil
         EscapeKeyMonitor.shared.stop()
-        EscapeKeyMonitor.shared.onEscapePressed = nil
-        EscapeKeyMonitor.shared.shouldHandleEscape = nil
     }
     
     // MARK: - Setup
@@ -281,7 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         
         // Keep the panel's icon in step with the front app while recording.
         // The state machine captures the context itself when dictation stops.
-        appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+        _ = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
             queue: .main
@@ -715,9 +695,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func cleanupAllSessionWork() {
-        recordingService.onRecordingError = nil
-        KeyboardShortcuts.removeHandler(for: .toggleDictation)
-
         for task in transcriptionTasks.values {
             task.cancel()
         }
@@ -729,13 +706,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for audioURL in transcriptionAudioURLs.values {
             recordingService.deleteRecording(at: audioURL)
         }
-
-        recordingSessionID = nil
-        heldHotkeySessionID = nil
-        transcriptionTasks.removeAll()
-        transcriptionAudioURLs.removeAll()
-        discardCurrentHistoryEntry()
-        stateMachine.send(.forceReset)
     }
     
     // MARK: - Audio Feedback Helpers
