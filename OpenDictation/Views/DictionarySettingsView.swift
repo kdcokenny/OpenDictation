@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Settings for vocabulary hints and transcript replacements.
 struct DictionarySettingsView: View {
     @AppStorage(TranscriptionOutputFilter.removeFillerWordsKey)
     private var removeFillerWords = false
@@ -171,13 +170,7 @@ struct DictionarySettingsView: View {
 }
 
 private struct ReplacementRow: Identifiable, Equatable {
-    let id: UUID
-    var source: String
-    var replacement: String
-
-    init(id: UUID = UUID(), source: String = "", replacement: String = "") {
-        self.id = id
-        self.source = source
-        self.replacement = replacement
-    }
+    let id = UUID()
+    var source = ""
+    var replacement = ""
 }

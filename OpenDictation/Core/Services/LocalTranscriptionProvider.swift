@@ -49,8 +49,7 @@ actor LocalTranscriptionProvider: TranscriptionProvider {
         
         // Configure transcription parameters from UserDefaults
         // Use shared "language" key (same as cloud mode) for consistency
-        let storedLanguage = UserDefaults.standard.string(forKey: "language") ?? "auto"
-        let language = storedLanguage.isEmpty ? "auto" : storedLanguage
+        let language = UserDefaults.standard.string(forKey: "language") ?? "auto"
         // Local mode uses deterministic transcription (temperature = 0)
         let temperature: Float = 0.0
         // Use pre-captured context (passed from boundary)

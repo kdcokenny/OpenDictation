@@ -3,16 +3,12 @@ import KeyboardShortcuts
 import Sparkle
 import LaunchAtLogin
 
-/// Main settings view for Open Dictation.
-/// Provides configuration for shortcut, transcription mode, language, and API settings.
-/// Model selection is automatic based on system capabilities, with manual override in Advanced.
 struct SettingsView: View {
     static let windowSize = NSSize(width: 540, height: 700)
     
     // MARK: - State
     
-    /// Transcription mode (local/cloud)
-    @AppStorage("transcriptionMode") private var transcriptionModeRaw: String = TranscriptionMode.local.rawValue
+    @AppStorage("transcriptionMode") private var transcriptionMode = TranscriptionMode.local
     
     /// Language setting - used by both local and cloud modes
     @AppStorage("language") private var language = "auto"
@@ -22,34 +18,21 @@ struct SettingsView: View {
     @State private var isApiKeyVisible: Bool = false
     @State private var apiKeyError: String?
     
-    /// Cloud settings
     @AppStorage("baseURL") private var baseURL = CloudTranscriptionConfiguration.defaultBaseURL
     @AppStorage("model") private var cloudModel = CloudTranscriptionConfiguration.defaultModel
     @AppStorage("temperature") private var cloudTemperature: Double = 0.0
     
-    /// Controls section expansion
     @State private var isCloudAdvancedExpanded: Bool = false
     @State private var isLocalAdvancedExpanded: Bool = false
     
-    /// Model manager for download state
     @StateObject private var modelManager = ModelManager.shared
     @StateObject private var parakeetModels = ParakeetModelManager.shared
     @StateObject private var microphones = AudioInputDeviceManager.shared
-    @AppStorage("localSpeechEngine") private var localEngineRaw = LocalSpeechEngine.whisper.rawValue
-    @AppStorage("dictationActivationMode") private var activationMode = DictationActivationMode.toggle.rawValue
-    @AppStorage("inputDeviceUID") private var inputDeviceUID = ""
+    @AppStorage("localSpeechEngine") private var localEngine = LocalSpeechEngine.whisper
+    @AppStorage(DictationActivationMode.storageKey) private var activationMode = DictationActivationMode.toggle.rawValue
+    @AppStorage(AudioInputDeviceManager.preferenceKey) private var inputDeviceUID = ""
     @State private var parakeetDownloadError: String?
     
-    // MARK: - Computed
-    
-    private var transcriptionMode: TranscriptionMode {
-        TranscriptionMode(rawValue: transcriptionModeRaw) ?? .local
-    }
-    
-    private var localEngine: LocalSpeechEngine {
-        LocalSpeechEngine(rawValue: localEngineRaw) ?? .whisper
-    }
-
     // MARK: - Body
     
     var body: some View {
@@ -80,17 +63,13 @@ struct SettingsView: View {
 
             // MARK: Transcription Mode Section
             Section {
-                Picker("Mode", selection: Binding(
-                    get: { transcriptionMode },
-                    set: { transcriptionModeRaw = $0.rawValue }
-                )) {
+                Picker("Mode", selection: $transcriptionMode) {
                     ForEach(TranscriptionMode.allCases, id: \.self) { mode in
                         Text(mode.displayName).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
                 
-                // Show inline download progress when downloading recommended model
                 if transcriptionMode == .local, localEngine == .whisper,
                    let progress = modelManager.downloadProgress[modelManager.recommendedModelName] {
                     HStack(spacing: 8) {
@@ -116,7 +95,6 @@ struct SettingsView: View {
                     }
                 }
                 .onChange(of: language) { _, newLanguage in
-                    // Trigger smart model selection when language changes
                     Task {
                         if transcriptionMode == .local && localEngine == .whisper {
                             await modelManager.handleLanguageChange(to: newLanguage)
@@ -136,12 +114,10 @@ struct SettingsView: View {
                 }
             }
             
-            // MARK: Local Settings Section (Advanced)
             if transcriptionMode == .local {
                 localSettingsSection
             }
             
-            // MARK: Cloud Settings Section
             if transcriptionMode == .cloud {
                 cloudSettingsSection
             }
@@ -153,7 +129,6 @@ struct SettingsView: View {
         .frame(width: Self.windowSize.width, height: Self.windowSize.height)
         .onAppear {
             microphones.refresh()
-            if language.isEmpty { language = "auto" }
             // Only load API key if already in cloud mode (rare - user changed mode previously)
             if transcriptionMode == .cloud {
                 loadApiKey()
@@ -162,34 +137,31 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             microphones.refresh()
         }
-        .onChange(of: localEngineRaw) { _, _ in
+        .onChange(of: localEngine) { _, _ in
             parakeetDownloadError = nil
             prepareSelectedEngine()
         }
-        .onChange(of: transcriptionModeRaw) { _, newValue in
-            // Load API key when user switches to cloud mode
-            if TranscriptionMode(rawValue: newValue) == .cloud {
+        .onChange(of: transcriptionMode) { _, newValue in
+            if newValue == .cloud {
                 loadApiKey()
             }
             prepareSelectedEngine()
         }
-        .onChange(of: apiKey, initial: false) { _, newValue in
-            // Save API key changes (initial: false prevents firing on load)
+        .onChange(of: apiKey) { _, newValue in
             saveApiKey(newValue)
         }
     }
     
     // MARK: - Local Settings Section
     
-    @ViewBuilder
     private var localSettingsSection: some View {
         Section("On-device speech") {
-            Picker("Engine", selection: $localEngineRaw) {
-                ForEach(LocalSpeechEngine.allCases, id: \.rawValue) { engine in
-                    Text(engine.displayName).tag(engine.rawValue)
+            Picker("Engine", selection: $localEngine) {
+                ForEach(LocalSpeechEngine.allCases, id: \.self) { engine in
+                    Text(engine.displayName).tag(engine)
                 }
             }
-            .disabled(parakeetModels.readiness.values.contains(.downloading))
+            .disabled(ParakeetModelVersion.allCases.contains(where: parakeetModels.isPreparing))
             if let version = localEngine.parakeetVersion {
                 parakeetSettings(version)
             } else {
@@ -203,7 +175,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func parakeetSettings(_ version: ParakeetModelVersion) -> some View {
-        if parakeetModels.readiness[version] == .downloading {
+        if parakeetModels.isPreparing(version) {
             ProgressView(value: parakeetModels.downloadProgress[version] ?? 0)
             Text("Downloading and preparing the model…")
                 .font(.caption)
@@ -217,15 +189,15 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if let error = parakeetModels.lastError[version] {
-                Text(error).font(.caption).foregroundStyle(.red)
-            } else if let error = parakeetDownloadError {
+            if let error = parakeetModels.lastError[version] ?? parakeetDownloadError {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
             if !parakeetModels.isDownloaded(version) || parakeetModels.lastError[version] != nil {
                 Button("Download and Prepare Model") {
                     parakeetDownloadError = nil
                     Task {
+                        // A second click can arrive before the button is replaced by the progress view.
+                        guard !parakeetModels.isPreparing(version) else { return }
                         do {
                             try await parakeetModels.prepare(version)
                             await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
@@ -288,11 +260,9 @@ struct SettingsView: View {
             }
         }
         
-        // Advanced Cloud Settings
         Section {
             DisclosureGroup("Advanced", isExpanded: $isCloudAdvancedExpanded) {
                 VStack(alignment: .leading, spacing: 16) {
-                    // Base URL
                     VStack(alignment: .leading, spacing: 4) {
                         TextField("Base URL", text: $baseURL)
                             .textFieldStyle(.roundedBorder)
@@ -301,7 +271,6 @@ struct SettingsView: View {
                             .foregroundColor(.secondary)
                     }
                     
-                    // Model
                     VStack(alignment: .leading, spacing: 4) {
                         TextField("Model", text: $cloudModel)
                             .textFieldStyle(.roundedBorder)
@@ -310,7 +279,6 @@ struct SettingsView: View {
                             .foregroundColor(.secondary)
                     }
                     
-                    // Temperature Slider
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("Temperature")
@@ -374,24 +342,14 @@ struct SettingsView: View {
 
 // MARK: - Advanced Model Settings View
 
-/// Advanced settings for manual model selection.
-/// Shows current model, recommended model, and allows manual override.
 struct AdvancedModelSettingsView: View {
     @ObservedObject var modelManager: ModelManager
     
-    /// Current language setting (to check model compatibility)
     @AppStorage("language") private var language = "auto"
     
-    /// Alert for download confirmation
     @State private var showDownloadAlert = false
     @State private var modelToDownload: WhisperModel?
     
-    /// Whether current model supports selected language
-    private var isModelCompatible: Bool {
-        modelManager.currentModelSupportsLanguage(language)
-    }
-    
-    /// Display name for current language
     private var languageDisplayName: String {
         WhisperLanguages.all[language] ?? language
     }
@@ -399,16 +357,11 @@ struct AdvancedModelSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             // Language compatibility warning (only show in manual override mode)
-            if modelManager.isManualModelOverride && !isModelCompatible {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundColor(.orange)
-                        .imageScale(.small)
-                    Text("This model doesn't support \(languageDisplayName)")
-                        .font(.caption)
-                        .foregroundColor(.orange)
-                }
-                .padding(.vertical, 4)
+            if modelManager.isManualModelOverride && !modelManager.currentModelSupportsLanguage(language) {
+                Label("This model doesn't support \(languageDisplayName)", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .padding(.vertical, 4)
             }
             
             if modelManager.currentModel?.isMultilingual == false {
@@ -417,7 +370,6 @@ struct AdvancedModelSettingsView: View {
                     .foregroundStyle(.secondary)
             }
             
-            // Current model info
             HStack {
                 Text("Current")
                     .foregroundColor(.secondary)
@@ -427,7 +379,6 @@ struct AdvancedModelSettingsView: View {
                     .fontWeight(.medium)
             }
             
-            // Recommended model info
             HStack {
                 Text("Recommended")
                     .foregroundColor(.secondary)
@@ -467,7 +418,6 @@ struct AdvancedModelSettingsView: View {
             }
             .pickerStyle(.menu)
             
-            // Download progress or status
             if let progress = currentDownloadProgress {
                 HStack(spacing: 8) {
                     ProgressView(value: progress)
@@ -493,22 +443,18 @@ struct AdvancedModelSettingsView: View {
                 .buttonStyle(.link)
             }
         }
-        .alert("Download Model", isPresented: $showDownloadAlert) {
+        .alert("Download Model", isPresented: $showDownloadAlert, presenting: modelToDownload) { model in
             Button("Download") {
-                if let model = modelToDownload {
-                    Task {
-                        await modelManager.downloadAndSelect(model)
-                        await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
-                    }
+                Task {
+                    await modelManager.downloadAndSelect(model)
+                    await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
                 }
             }
             Button("Cancel", role: .cancel) {
                 modelToDownload = nil
             }
-        } message: {
-            if let model = modelToDownload {
-                Text("Download \(model.displayName)? This requires \(model.size) of storage.")
-            }
+        } message: { model in
+            Text("Download \(model.name)? This requires \(model.size) of storage.")
         }
     }
     
@@ -525,16 +471,13 @@ struct AdvancedModelSettingsView: View {
         return modelManager.isManualModelOverride ? nil : modelManager.downloadErrors[modelManager.recommendedModelName]
     }
     
-    /// Handles model selection, prompting for download if needed
     private func selectModel(_ modelName: String) {
-        // If already downloaded, just select it
         if modelManager.isModelDownloaded(modelName) {
             modelManager.selectModel(modelName)
             Task { await TranscriptionCoordinator.shared.prewarmSelectedLocalModel() }
             return
         }
         
-        // Need to download - show confirmation
         if let model = PredefinedModels.find(byName: modelName) {
             modelToDownload = model
             showDownloadAlert = true
@@ -544,32 +487,23 @@ struct AdvancedModelSettingsView: View {
 
 // MARK: - Updates Settings Section
 
-/// Settings section for automatic updates.
 /// Pattern from QuickRecorder/boring.notch - minimal @State with onChange sync.
 struct UpdatesSettingsSection: View {
-    private let updater: SPUUpdater
-    
-    @State private var automaticallyChecksForUpdates: Bool
-    @State private var automaticallyDownloadsUpdates: Bool
+    @State private var automaticallyChecksForUpdates = UpdateService.shared.updater.automaticallyChecksForUpdates
+    @State private var automaticallyDownloadsUpdates = UpdateService.shared.updater.automaticallyDownloadsUpdates
     @ObservedObject private var updateService = UpdateService.shared
-    
-    init() {
-        self.updater = UpdateService.shared.updater
-        self._automaticallyChecksForUpdates = State(initialValue: UpdateService.shared.updater.automaticallyChecksForUpdates)
-        self._automaticallyDownloadsUpdates = State(initialValue: UpdateService.shared.updater.automaticallyDownloadsUpdates)
-    }
     
     var body: some View {
         Section("Updates") {
             Toggle("Automatically check for updates", isOn: $automaticallyChecksForUpdates)
                 .onChange(of: automaticallyChecksForUpdates) { _, newValue in
-                    updater.automaticallyChecksForUpdates = newValue
+                    updateService.updater.automaticallyChecksForUpdates = newValue
                 }
             
             Toggle("Automatically download and install", isOn: $automaticallyDownloadsUpdates)
                 .disabled(!automaticallyChecksForUpdates)
                 .onChange(of: automaticallyDownloadsUpdates) { _, newValue in
-                    updater.automaticallyDownloadsUpdates = newValue
+                    updateService.updater.automaticallyDownloadsUpdates = newValue
                 }
             
             HStack {
