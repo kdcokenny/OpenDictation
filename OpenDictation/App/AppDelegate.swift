@@ -32,7 +32,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var textInsertionService: TextInsertionService?
     private var dictationHistoryService: DictationHistoryService?
     private var audioFeedbackService: AudioFeedbackService?
-    private var hotkeyService: HotkeyService?
     private var recordingService: RecordingService?
     private var stateMachine: DictationStateMachine?
     private var settingsWindow: NSWindow?
@@ -209,7 +208,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         textInsertionService = TextInsertionService()
         dictationHistoryService = DictationHistoryService.shared
         audioFeedbackService = AudioFeedbackService()
-        hotkeyService = HotkeyService()
         recordingService = RecordingService.shared
         
         // Start listening for permission changes (via DistributedNotificationCenter)
@@ -570,25 +568,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             .store(in: &cancellables)
         
-        // Wire up hotkey service
-        hotkeyService?.onHotkeyPressed = { [weak self, weak sm] in
+        KeyboardShortcuts.onKeyDown(for: .toggleDictation) { [weak self, weak sm] in
             guard let self, let sm else { return }
             self.handleHotkeyPressed(stateMachine: sm)
         }
-
-        hotkeyService?.onHotkeyReleased = { [weak self, weak sm] in
+        KeyboardShortcuts.onKeyUp(for: .toggleDictation) { [weak self, weak sm] in
             guard let self, let sm else { return }
             self.handleHotkeyReleased(stateMachine: sm)
         }
-        
-        // Start listening for hotkey
-        hotkeyService?.start()
     }
 
     private func handleHotkeyPressed(stateMachine: DictationStateMachine) {
-        guard let hotkeyService else { return }
-
-        switch hotkeyService.activationMode {
+        switch DictationActivationMode.current() {
         case .toggle:
             heldHotkeySessionID = nil
             handleToggleHotkey(stateMachine: stateMachine)
@@ -602,7 +593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func handleHotkeyReleased(stateMachine: DictationStateMachine) {
-        guard hotkeyService?.activationMode == .hold,
+        guard DictationActivationMode.current() == .hold,
               let sessionID = heldHotkeySessionID else { return }
 
         heldHotkeySessionID = nil
@@ -831,8 +822,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func cleanupAllSessionWork() {
         recordingService?.onRecordingError = nil
-        hotkeyService?.onHotkeyPressed = nil
-        hotkeyService?.onHotkeyReleased = nil
+        KeyboardShortcuts.removeHandler(for: .toggleDictation)
 
         for task in transcriptionTasks.values {
             task.cancel()

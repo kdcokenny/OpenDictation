@@ -64,44 +64,22 @@ final class HotkeyTests: XCTestCase {
         XCTAssertEqual(retrieved?.modifiers, [.option])
     }
     
-    // MARK: - Service Handler Registration
+    // MARK: - Activation Mode
     
-    func testHotkeyServiceRegistersHandler() {
-        let sut = HotkeyService(defaults: defaults)
-        
-        // When
-        sut.onHotkeyPressed = {}
-        sut.onHotkeyReleased = {}
-        sut.start()
-        
-        // We can't easily simulate the global system event in a unit test 
-        // without more complex mocking, but we've verified the service 
-        // starts up and the handler is assigned.
-        XCTAssertNotNil(sut.onHotkeyPressed)
-        XCTAssertNotNil(sut.onHotkeyReleased)
-    }
-
     func testActivationModeDefaultsToToggle() {
-        let sut = HotkeyService(defaults: defaults)
-
-        XCTAssertEqual(sut.activationMode, .toggle)
+        XCTAssertEqual(DictationActivationMode.current(in: defaults), .toggle)
     }
 
-    func testActivationModePersistsHoldRawValue() {
-        let sut = HotkeyService(defaults: defaults)
+    func testActivationModeReadsStoredHoldValue() {
+        defaults.set("hold", forKey: "dictationActivationMode")
 
-        sut.activationMode = .hold
-
-        XCTAssertEqual(
-            defaults.string(forKey: "dictationActivationMode"),
-            "hold"
-        )
-        XCTAssertEqual(HotkeyService(defaults: defaults).activationMode, .hold)
+        XCTAssertEqual(DictationActivationMode.current(in: defaults), .hold)
+        XCTAssertEqual(DictationActivationMode.hold.rawValue, "hold")
     }
 
     func testInvalidActivationModeFallsBackToToggle() {
         defaults.set("unsupported", forKey: "dictationActivationMode")
 
-        XCTAssertEqual(HotkeyService(defaults: defaults).activationMode, .toggle)
+        XCTAssertEqual(DictationActivationMode.current(in: defaults), .toggle)
     }
 }
