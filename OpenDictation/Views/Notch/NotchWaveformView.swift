@@ -1,19 +1,5 @@
 import SwiftUI
 
-/// State for waveform animation behavior.
-enum WaveformState: Equatable {
-    /// Recording - responsive to audio level (random bars)
-    case recording
-    /// Processing - sequential ripple wave (Apple-style loading)
-    case processing
-    /// Error - shake + flatline (something went wrong)
-    case error
-    /// Empty - gentle flatline (no transcription detected)
-    case empty
-    /// Success - quick fade (completed successfully)
-    case success
-}
-
 /// Compact 4-bar waveform visualization for the notch UI.
 ///
 /// Features:
@@ -30,7 +16,7 @@ struct NotchWaveformView: View {
     var audioLevel: Float
     
     /// Current waveform animation state.
-    var state: WaveformState = .recording
+    var state: NotchVisualState
     
     // MARK: - Constants
     
@@ -80,14 +66,14 @@ struct NotchWaveformView: View {
                 updateAnimation(at: newTime)
             }
         }
-        .onChange(of: state, initial: true) { oldState, newState in
-            handleStateChange(from: oldState, to: newState)
+        .onChange(of: state, initial: true) { _, newState in
+            handleStateChange(to: newState)
         }
     }
     
     // MARK: - State Change Handling
     
-    private func handleStateChange(from oldState: WaveformState, to newState: WaveformState) {
+    private func handleStateChange(to newState: NotchVisualState) {
         // Reset animation start time for special states
         if newState == .error || newState == .empty || newState == .success {
             animationStartTime = Date().timeIntervalSinceReferenceDate
@@ -110,9 +96,9 @@ struct NotchWaveformView: View {
         case .error:
             updateErrorAnimation(at: time)
         case .empty:
-            updateEmptyAnimation(at: time)
+            updateFlatlineAnimation(at: time, duration: 0.5)
         case .success:
-            updateSuccessAnimation(at: time)
+            updateFlatlineAnimation(at: time, duration: 0.3)
         }
     }
     
@@ -198,26 +184,12 @@ struct NotchWaveformView: View {
         }
     }
     
-    // MARK: - Empty Animation (Gentle Flatline)
+    // MARK: - Empty and Success Animation (Flatline)
     
-    private func updateEmptyAnimation(at time: TimeInterval) {
+    private func updateFlatlineAnimation(at time: TimeInterval, duration: TimeInterval) {
         guard let startTime = animationStartTime else { return }
         let elapsed = time - startTime
-        
-        // Gentle flatline over 0.5 seconds
-        let flatlineDuration: Double = 0.5
-        flatlineProgress = max(0, 1.0 - (elapsed / flatlineDuration))
-    }
-    
-    // MARK: - Success Animation (Quick Fade)
-    
-    private func updateSuccessAnimation(at time: TimeInterval) {
-        guard let startTime = animationStartTime else { return }
-        let elapsed = time - startTime
-        
-        // Quick fade over 0.3 seconds
-        let fadeDuration: Double = 0.3
-        flatlineProgress = max(0, 1.0 - (elapsed / fadeDuration))
+        flatlineProgress = max(0, 1.0 - (elapsed / duration))
     }
 }
 

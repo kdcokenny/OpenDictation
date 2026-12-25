@@ -25,8 +25,11 @@ struct NotchDictationView: View {
     /// Icon size for SF Symbols (matches waveform totalHeight).
     private let iconSize: CGFloat = 14
 
-    /// Shake animation offset.
-    @State private var shakeOffset: CGFloat = 0
+    /// Horizontal shake (3 cycles, dampening), spread evenly over 0.4 seconds.
+    private static let shakeOffsets: [CGFloat] = [-8, 8, -6, 6, -4, 4, 0]
+
+    /// Each increase plays the shake once.
+    @State private var shakeCount = 0
 
     // MARK: - Body
 
@@ -39,10 +42,19 @@ struct NotchDictationView: View {
             notchContent
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .offset(x: shakeOffset)
+        .keyframeAnimator(initialValue: CGFloat(0), trigger: shakeCount) { view, offset in
+            // Unlike offset(x:), this keeps fractions of a pixel, so the shake stays smooth.
+            view.transformEffect(CGAffineTransform(translationX: offset, y: 0))
+        } keyframes: { _ in
+            KeyframeTrack {
+                for offset in Self.shakeOffsets {
+                    LinearKeyframe(offset, duration: 0.4 / Double(Self.shakeOffsets.count))
+                }
+            }
+        }
         .onChange(of: viewModel.visualState) { _, newState in
             if newState == .empty || newState == .error {
-                performShakeAnimation()
+                shakeCount += 1
             }
         }
     }
@@ -56,7 +68,7 @@ struct NotchDictationView: View {
             .fill(Color.black)
             .mask {
                 NotchShape(
-                    topCornerRadius: viewModel.isExpanded ? 6 : 6,
+                    topCornerRadius: 6,
                     bottomCornerRadius: viewModel.isExpanded ? 24 : 14
                 )
             }
@@ -119,36 +131,8 @@ struct NotchDictationView: View {
     private var rightContent: some View {
         NotchWaveformView(
             audioLevel: viewModel.audioLevel,
-            state: waveformState
+            state: viewModel.visualState
         )
-    }
-    
-    /// Map visual state to waveform animation state.
-    private var waveformState: WaveformState {
-        switch viewModel.visualState {
-        case .recording: .recording
-        case .processing: .processing
-        case .success: .success
-        case .error: .error
-        case .empty: .empty
-        }
-    }
-
-    // MARK: - Shake Animation
-
-    /// Performs a horizontal shake animation (3 cycles, dampening).
-    private func performShakeAnimation() {
-        let shakeValues: [CGFloat] = [-8, 8, -6, 6, -4, 4, 0]
-        let totalDuration: Double = 0.4
-        let stepDuration = totalDuration / Double(shakeValues.count)
-
-        for (index, value) in shakeValues.enumerated() {
-            DispatchQueue.main.asyncAfter(deadline: .now() + stepDuration * Double(index)) {
-                withAnimation(.linear(duration: stepDuration)) {
-                    shakeOffset = value
-                }
-            }
-        }
     }
 }
 
