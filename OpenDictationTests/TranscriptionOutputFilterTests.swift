@@ -80,19 +80,14 @@ final class TranscriptionOutputFilterTests: XCTestCase {
         )
     }
 
-    func testPreservesHyphenatedWordsThatContainFillers() {
-        for text in ["Uh-huh, that works.", "uh-oh, it broke", "mm-hmm"] {
-            XCTAssertEqual(
-                TranscriptionOutputFilter.filter(text, removeFillerWords: true, language: "en"),
-                text
-            )
-        }
-    }
-
-    func testPreservesRealWordsThatLookLikeFillers() {
+    func testFillerRemovalPreservesHyphenatedAndRealWords() {
         let cases = [
+            ("Uh-huh, that works.", "en"),
+            ("uh-oh, it broke", "en"),
+            ("mm-hmm", "en"),
+            ("um- I think so", "en"),
             ("The bolt is 5 mm long.", "en"),
-            ("Wir treffen uns um 5 Uhr", "de"),
+            ("Wir treffen uns um 5 Uhr.", "de"),
             ("Eu tenho um carro.", "pt")
         ]
         for (text, language) in cases {
@@ -103,26 +98,45 @@ final class TranscriptionOutputFilterTests: XCTestCase {
         }
     }
 
-    func testRemovingFillerKeepsSentencePunctuation() {
+    func testFillerRemovalKeepsSentencePunctuation() {
         let cases = [
             ("We are done, um. Next item.", "We are done. Next item."),
-            ("Um. Next item.", "Next item."),
+            ("We are done, um, uh. Next.", "We are done. Next."),
             ("Is it ready, um?", "Is it ready?"),
-            ("Wait, um; next.", "Wait; next."),
-            ("Stop, uh!", "Stop!")
+            ("Stop, uh!", "Stop!"),
+            ("Um. Next item.", "Next item."),
+            ("Done. Uh, um. Next.", "Done. Next."),
+            ("Um... I think so.", "I think so."),
+            ("Hmm?", ""),
+            ("Wait, um; next.", "Wait; next.")
         ]
         for (text, expected) in cases {
             XCTAssertEqual(
                 TranscriptionOutputFilter.filter(text, removeFillerWords: true, language: "en"),
-                expected
+                expected,
+                text
             )
         }
     }
 
-    func testRemovingAnnotationLeavesNoSpaceBeforePunctuation() {
+    func testAutomaticLanguageRemovesUm() {
         XCTAssertEqual(
-            TranscriptionOutputFilter.filter("Hello (laughter).", removeFillerWords: false, language: "en"),
-            "Hello."
+            TranscriptionOutputFilter.filter("Um, yes.", removeFillerWords: true, language: "auto"),
+            "yes."
         )
+    }
+
+    func testAnnotationRemovalLeavesNoSpaceBeforePunctuation() {
+        let cases = [
+            ("Hello (laughter). Wait (music), go.", "Hello. Wait, go."),
+            ("Hello (laughter)… Go.", "Hello… Go."),
+            ("Ça va ?", "Ça va ?")
+        ]
+        for (text, expected) in cases {
+            XCTAssertEqual(
+                TranscriptionOutputFilter.filter(text, removeFillerWords: false, language: "en"),
+                expected
+            )
+        }
     }
 }

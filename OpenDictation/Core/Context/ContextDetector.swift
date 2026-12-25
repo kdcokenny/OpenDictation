@@ -51,7 +51,7 @@ enum ContextDetector {
     "com.googlecode.iterm2",
     "net.kovidgoyal.kitty",
     "com.github.wez.wezterm",
-    "io.alacritty",  // Alacritty before 0.11
+    "io.alacritty",  // Older Alacritty releases
     "org.alacritty",
     "dev.warp.Warp-Stable",
     "com.mitchellh.ghostty",
@@ -64,9 +64,12 @@ enum ContextDetector {
   ///
   /// - Returns: `.code` if in a developer app, `.prose` otherwise.
   static func detect() -> ContextProfile {
-    guard let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else {
-      return .prose
-    }
+    profile(forBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+  }
+
+  /// Bundle identifiers must match exactly. Unknown apps are `.prose`.
+  static func profile(forBundleID bundleID: String?) -> ContextProfile {
+    guard let bundleID else { return .prose }
     return developerBundleIDs.contains(bundleID) ? .code : .prose
   }
 }

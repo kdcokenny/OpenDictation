@@ -33,8 +33,9 @@ final class NotchOverlayPanel {
     private var hostingView: NSHostingView<NotchDictationView>?
     private let viewModel = NotchViewModel()
     private let screen: NSScreen
-    /// The screen's position when this panel was built.
+    /// The screen's position and notch when this panel was built. `NSScreen` itself is live.
     private let screenFrame: CGRect
+    private let notchSize: CGSize
     
     /// Callback when dismiss animation completes.
     var onDismissCompleted: (() -> Void)?
@@ -82,15 +83,16 @@ final class NotchOverlayPanel {
     init(screen: NSScreen) {
         self.screen = screen
         screenFrame = screen.frame
+        notchSize = screen.notchSize
         // Configure viewModel with hardware notch size (mew-notch pattern)
-        viewModel.configure(hardwareNotchSize: screen.notchSize)
+        viewModel.configure(hardwareNotchSize: notchSize)
     }
     
     // MARK: - Public Methods
 
     /// Whether this panel was built for the screen's current position and notch.
     func matches(_ screen: NSScreen) -> Bool {
-        screen.frame == screenFrame && screen.notchSize == viewModel.hardwareNotchSize
+        screen.frame == screenFrame && screen.notchSize == notchSize
     }
     
     /// Shows the panel with expand animation.

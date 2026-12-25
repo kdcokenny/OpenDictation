@@ -96,6 +96,8 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 120
         config.timeoutIntervalForResource = 600
+        // Fail at once when offline. Waiting would block every later dictation.
+        config.waitsForConnectivity = false
         config.allowsExpensiveNetworkAccess = true
         config.allowsConstrainedNetworkAccess = true
         return URLSession(configuration: config)

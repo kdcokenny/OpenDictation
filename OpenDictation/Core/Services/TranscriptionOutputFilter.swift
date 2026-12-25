@@ -28,7 +28,7 @@ struct TranscriptionOutputFilter {
             + #"\s*\]|\(\s*"# + artifactNamePattern
             + #"\s*\)|\{\s*"# + artifactNamePattern + #"\s*\})"#
         // An annotation directly before punctuation also takes the space before it.
-        let annotationPattern = #"(?i)(?:[\t ]*"# + annotation + #"(?=[.,!?;:])|"# + annotation + ")"
+        let annotationPattern = #"(?i)(?:[\t ]*"# + annotation + #"(?=[.,!?;:…])|"# + annotation + ")"
         let controlTokenPattern = #"(?i)<\|"# + whisperControlNamePattern + #"\|>"#
         var result = replacingMatches(in: text, pattern: annotationPattern)
         result = replacingMatches(in: result, pattern: controlTokenPattern)

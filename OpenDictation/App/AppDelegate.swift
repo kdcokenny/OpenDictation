@@ -241,8 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Using state machine as source of truth is more robust than window visibility
         // which can desync after window corruption.
         monitor.shouldHandleEscape = { [weak self] modifiers in
-            let state = self?.stateMachine?.state
-            guard state == .recording || state == .processing else { return false }
+            guard self?.stateMachine?.state.isCancellable == true else { return false }
             let shortcut = KeyboardShortcuts.getShortcut(for: .toggleDictation)
             return EscapeKeyMonitor.isCancel(
                 modifiers: modifiers,
@@ -718,6 +717,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if let sessionID = stateMachine.activeSessionID {
                 cancelSessionWork(sessionID: sessionID)
             }
+            textInsertionService?.restoreClipboard()
             audioFeedbackService?.restoreVolume()
             audioFeedbackService?.playErrorSound()
             stateMachine.send(.forceReset)
@@ -861,13 +861,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Tells the user the microphone is live.
     /// AudioDeviceDuck only affects OTHER audio, our sounds play at full volume.
     private func duckVolumeAndPlayStartSound(sessionID: UUID) {
+        guard isCapturing(sessionID: sessionID) else { return }
         audioFeedbackService?.duckVolume()
         DispatchQueue.main.asyncAfter(deadline: .now() + Timing.volumeDuckRampDelay) { [weak self] in
-            guard let self,
-                  self.stateMachine?.activeSessionID == sessionID,
-                  self.stateMachine?.state == .recording else { return }
+            guard let self, self.isCapturing(sessionID: sessionID) else { return }
             self.audioFeedbackService?.playStartSound()
         }
+    }
+
+    /// Whether this session owns the running recorder and has not been asked to stop.
+    private func isCapturing(sessionID: UUID) -> Bool {
+        recordingSessionID == sessionID
+            && stateMachine?.activeSessionID == sessionID
+            && stateMachine?.state == .recording
+            && stateMachine?.isStopRequested == false
     }
 
     /// Plays a feedback sound and restores volume after a delay.
@@ -959,7 +966,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.title = "Recent"
         window.styleMask = [.titled, .closable, .resizable]
         window.setContentSize(NSSize(width: 520, height: 420))
-        window.contentMinSize = NSSize(width: 420, height: 320)
+        window.minSize = NSSize(width: 420, height: 320)
         window.center()
         window.isReleasedWhenClosed = false
         window.delegate = self

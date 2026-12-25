@@ -35,4 +35,10 @@ opt_in_rules:
   - comma                    # Stats enables
   - closure_spacing          # Ice enables
 
-
+custom_rules:
+  app_logger:
+    name: "App logger"
+    regex: '\bLogger\(subsystem:'
+    excluded: '.*/Logger\+App\.swift'
+    message: "Use Logger.app(category:) so every log uses the app's subsystem."
+    severity: error

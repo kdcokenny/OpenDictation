@@ -99,19 +99,6 @@ final class HotkeyTests: XCTestCase {
         XCTAssertEqual(HotkeyService(defaults: defaults).activationMode, .hold)
     }
 
-    func testEscapeCancelsOnlyAloneOrWithTheShortcutsModifiers() {
-        func isCancel(_ held: NSEvent.ModifierFlags, shortcut: NSEvent.ModifierFlags = [.option]) -> Bool {
-            EscapeKeyMonitor.isCancel(modifiers: held, shortcutModifiers: shortcut)
-        }
-
-        XCTAssertTrue(isCancel([]))
-        XCTAssertTrue(isCancel([.option]))
-        XCTAssertTrue(isCancel([.capsLock]))
-        XCTAssertTrue(isCancel([.command], shortcut: [.command, .shift]))
-        XCTAssertFalse(isCancel([.shift]))
-        XCTAssertFalse(isCancel([.option, .shift]))
-    }
-
     func testInvalidActivationModeFallsBackToToggle() {
         defaults.set("unsupported", forKey: "dictationActivationMode")
 

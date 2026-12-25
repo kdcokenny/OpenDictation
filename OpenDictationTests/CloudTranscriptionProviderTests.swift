@@ -146,7 +146,47 @@ final class CloudTranscriptionProviderTests: XCTestCase {
         }
     }
 
-    func testEmptyTranscriptIsReturnedAsNoSpeech() async throws {
+    func testOfflineUploadRetriesOnceThenFails() async throws {
+        let attempts = AttemptCounter()
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
+            attempts.increment()
+            throw URLError(.notConnectedToInternet)
+        }
+
+        do {
+            _ = try await sut.transcribe(audioURL: audioURL, context: .prose)
+            XCTFail("Expected network failure")
+        } catch TranscriptionError.networkError {
+            XCTAssertEqual(attempts.count, 2)
+        }
+    }
+
+    @MainActor
+    func testEmptyCloudTranscriptEndsAsEmptyDictation() async throws {
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
+            try Self.successResponse(text: "")
+        }
+        let cacheDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CloudTranscriptionProviderTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheDirectory) }
+        let history = DictationHistoryService(cacheDirectory: cacheDirectory) { audioURL, context in
+            try await sut.transcribe(audioURL: audioURL, context: context)
+        }
+        let id = history.createEntry(audioURL: audioURL, context: .prose)
+        history.markTranscriptionFailed(id: id, message: "Previous failure")
+
+        await history.retryTranscription(id: id)
+
+        XCTAssertEqual(history.entries.first?.transcriptionStatus, .empty)
+    }
+
+    func testBlankTranscriptIsReturnedAsNoSpeech() async throws {
         let sut = CloudTranscriptionProvider(
             apiKeyProvider: Self.testAPIKey,
             configurationProvider: { Self.testConfiguration }

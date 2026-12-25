@@ -140,7 +140,8 @@ final class TextInsertionService {
     
     /// Restores the clipboard to its previous state after a successful paste.
     ///
-    /// Runs `clipboardRestoreDelay` after a paste, before the next insertion, and on quit.
+    /// Runs `clipboardRestoreDelay` after a paste, before the next insertion, on quit, and
+    /// when a change to the notch screen cancels a dictation.
     func restoreClipboard() {
         clipboardRestoreTask?.cancel()
         clipboardRestoreTask = nil
