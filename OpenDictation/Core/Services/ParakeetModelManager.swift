@@ -91,10 +91,6 @@ final class ParakeetModelManager: ObservableObject {
     func prepare(_ version: ParakeetModelVersion) async throws {
         guard preparedModels[version] == nil else { return }
 
-        if let preparation = preparations[version] {
-            try await waitForPreparation(preparation, version: version)
-            return
-        }
         guard !modelOperationInProgress else {
             throw ParakeetError.modelOperationInProgress
         }
@@ -134,18 +130,12 @@ final class ParakeetModelManager: ObservableObject {
                 throw CancellationError()
             }
 
-            guard isCurrent(preparation, for: version) else { return }
             preparedModels[version] = models
             downloadProgress.removeValue(forKey: version)
             preparations.removeValue(forKey: version)
             modelOperationInProgress = false
         } catch {
             let wasCancelled = preparation.task.isCancelled || error is CancellationError
-            guard isCurrent(preparation, for: version) else {
-                if wasCancelled { throw CancellationError() }
-                throw error
-            }
-
             preparations.removeValue(forKey: version)
             modelOperationInProgress = false
             downloadProgress.removeValue(forKey: version)
@@ -163,13 +153,6 @@ final class ParakeetModelManager: ObservableObject {
         guard preparations[version]?.id == preparationID else { return }
         // FluidAudio reports a new sequence for each model, and its download fills only the first half.
         downloadProgress[version] = max(downloadProgress[version] ?? 0, min(progress * 2, 1))
-    }
-
-    private func isCurrent(
-        _ preparation: Preparation,
-        for version: ParakeetModelVersion
-    ) -> Bool {
-        preparations[version]?.id == preparation.id
     }
 
     func releasePreparedModels(for version: ParakeetModelVersion) {

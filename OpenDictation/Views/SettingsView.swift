@@ -226,6 +226,8 @@ struct SettingsView: View {
                 Button("Download and Prepare Model") {
                     parakeetDownloadError = nil
                     Task {
+                        // A second click can arrive before the button is replaced by the progress view.
+                        guard !parakeetModels.isPreparing(version) else { return }
                         do {
                             try await parakeetModels.prepare(version)
                             await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
