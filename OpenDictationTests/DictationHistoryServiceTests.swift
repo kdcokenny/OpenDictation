@@ -46,13 +46,22 @@ final class DictationHistoryServiceTests: XCTestCase {
     func testDefaultCacheDirectoryIsSeparateForEachBundleID() throws {
         // Release and Dev builds can run side by side and each clears its own cache on launch.
         let bundleID = try XCTUnwrap(Bundle.main.bundleIdentifier)
-        let sut = DictationHistoryService()
-        defer { sut.cleanupRetainedAudio() }
+        let sut = DictationHistoryService(temporaryDirectory: tempDirectory)
 
         _ = sut.createEntry(audioURL: try makeAudioFile(), context: .prose)
 
         let audioURL = try XCTUnwrap(sut.entries.first?.audioURL)
         XCTAssertTrue(audioURL.deletingLastPathComponent().lastPathComponent.contains(bundleID))
+    }
+
+    func testLaunchDeletesRecordingsLeftByV121() throws {
+        let oldDirectory = tempDirectory.appendingPathComponent("OpenDictationRecent", isDirectory: true)
+        try FileManager.default.createDirectory(at: oldDirectory, withIntermediateDirectories: true)
+        try Data([0]).write(to: oldDirectory.appendingPathComponent("left-behind.wav"))
+
+        _ = DictationHistoryService(temporaryDirectory: tempDirectory)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldDirectory.path))
     }
 
     func testMaxCountPrunesOldestEntryAndDeletesAudio() throws {

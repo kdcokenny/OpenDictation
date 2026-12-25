@@ -72,6 +72,7 @@ final class DictationHistoryService: ObservableObject {
 
     init(
         cacheDirectory: URL? = nil,
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory,
         maxEntries: Int = Defaults.maxEntries,
         timeToLive: TimeInterval = Defaults.timeToLive,
         now: @escaping () -> Date = Date.init,
@@ -79,12 +80,10 @@ final class DictationHistoryService: ObservableObject {
         pasteboard: NSPasteboard = .general,
         writePasteboardString: ((NSPasteboard, String) -> Bool)? = nil
     ) {
-        self.cacheDirectory = cacheDirectory ?? FileManager.default
-            .temporaryDirectory
-            .appendingPathComponent(
-                "\(Bundle.main.bundleIdentifier ?? "com.opendictation").Recent",
-                isDirectory: true
-            )
+        self.cacheDirectory = cacheDirectory ?? temporaryDirectory.appendingPathComponent(
+            "\(Bundle.main.bundleIdentifier ?? "com.opendictation").Recent",
+            isDirectory: true
+        )
         self.maxEntries = maxEntries
         self.timeToLive = timeToLive
         self.now = now
@@ -97,6 +96,12 @@ final class DictationHistoryService: ObservableObject {
         }
 
         cleanupRetainedAudio()
+        if cacheDirectory == nil {
+            // v1.2.1 kept recordings in this folder. They stay behind if it crashed.
+            removeAudioDirectory(
+                temporaryDirectory.appendingPathComponent("OpenDictationRecent", isDirectory: true)
+            )
+        }
     }
 
     deinit {
@@ -223,15 +228,18 @@ final class DictationHistoryService: ObservableObject {
 
     func cleanupRetainedAudio() {
         entries.removeAll()
+        removeAudioDirectory(cacheDirectory)
+        schedulePrune()
+    }
 
+    private func removeAudioDirectory(_ directory: URL) {
         do {
-            if fileManager.fileExists(atPath: cacheDirectory.path) {
-                try fileManager.removeItem(at: cacheDirectory)
+            if fileManager.fileExists(atPath: directory.path) {
+                try fileManager.removeItem(at: directory)
             }
         } catch {
             logger.warning("Failed to clean recent audio cache: \(error.localizedDescription)")
         }
-        schedulePrune()
     }
 
     private func updateEntry(id: UUID, update: (inout DictationHistoryEntry) -> Void) {
