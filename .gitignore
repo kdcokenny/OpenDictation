@@ -16,6 +16,3 @@ buildServer.json
 
 # whisper.cpp dependencies
 deps/
-
-# Large model files (downloaded via make setup)
-OpenDictation/Resources/Models/*.bin
