@@ -3,11 +3,8 @@ import os.log
 
 /// Local transcription provider using whisper.cpp.
 /// Performs offline transcription using the selected Whisper model.
-/// Uses actor isolation to meet whisper.cpp constraint: don't access from more than one thread at a time.
 /// Adapted from VoiceInk/Services/LocalTranscriptionService.swift
 actor LocalTranscriptionProvider {
-    
-    // MARK: - Singleton
     
     static let shared = LocalTranscriptionProvider()
     
@@ -29,22 +26,18 @@ actor LocalTranscriptionProvider {
     func transcribe(audioURL: URL, context: ContextProfile) async throws -> String {
         let modelContext = try await loadedContext()
         
-        // Configure transcription parameters from UserDefaults
         // Use shared "language" key (same as cloud mode) for consistency
         let language = UserDefaults.standard.string(forKey: "language") ?? "auto"
         
-        // Load audio samples from file
         let samples = try loadAudioSamples(from: audioURL)
         logger.info("Loaded \(samples.count) audio samples, starting transcription")
         
-        // Run transcription
         try await modelContext.fullTranscribe(
             samples: samples,
             language: language,
             initialPrompt: try context.whisperPrompt
         )
         
-        // Get result
         let rawText = await modelContext.getTranscription()
         
         logger.info("Whisper transcription completed")

@@ -27,9 +27,6 @@ actor WhisperContext {
         Self.logger.debug("Whisper context resources released")
     }
     
-    // MARK: - Factory
-    
-    /// Creates a new WhisperContext by loading a model from the given path.
     static func createContext(path: String) throws -> WhisperContext {
         var params = whisper_context_default_params()
         params.flash_attn = true
@@ -93,7 +90,6 @@ actor WhisperContext {
         params.language = UnsafePointer(languageBuffer)
         params.initial_prompt = UnsafePointer(promptBuffer)
         
-        // Configure parameters
         params.print_realtime = false
         params.print_progress = false
         params.print_timestamps = false
@@ -114,7 +110,6 @@ actor WhisperContext {
             return state.isCancelled
         }
         
-        // Configure VAD if model is available
         if let vadPathBuffer {
             params.vad = true
             params.vad_model_path = UnsafePointer(vadPathBuffer)
@@ -132,7 +127,6 @@ actor WhisperContext {
             Self.logger.debug("VAD disabled (no model path)")
         }
         
-        // Run transcription
         let status = whisper_full(context, params, samples, Int32(samples.count))
         if cancellationState.isCancelled {
             throw CancellationError()

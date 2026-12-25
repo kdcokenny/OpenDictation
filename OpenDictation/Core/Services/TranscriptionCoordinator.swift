@@ -166,7 +166,7 @@ actor TranscriptionCoordinator {
                     break
                 }
             } catch {
-                // Settings owns visible readiness/error state; recording will report any load failure.
+                // Best effort: Settings shows Parakeet load errors; Whisper load errors surface on the next recording.
                 logger.info("Speech engine is not ready: \(error.localizedDescription)")
             }
         }

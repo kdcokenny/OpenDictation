@@ -1,4 +1,3 @@
-/// Transcription mode selection.
 enum TranscriptionMode: String, CaseIterable {
     case local
     case cloud

@@ -1,6 +1,5 @@
 import Foundation
 
-/// Errors that can occur during local Whisper transcription.
 enum WhisperError: Error, Equatable, LocalizedError {
     case modelNotFound
     case modelLoadFailed

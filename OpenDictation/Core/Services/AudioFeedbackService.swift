@@ -19,20 +19,13 @@ func AudioDeviceDuck(
 /// (same mechanism used by FaceTime/Siri) to lower other audio while our sounds play.
 final class AudioFeedbackService {
     
-    // MARK: - Logger
-    
     private let logger = Logger.app(category: "AudioFeedback")
-    
-    // MARK: - Constants
     
     private enum VolumeDucking {
         /// Ducked volume level (~10% / -20dB)
         static let duckedLevel: Float32 = 0.1
-        /// Normal volume level (full)
         static let normalLevel: Float32 = 1.0
-        /// Ramp duration when ducking (quick)
         static let duckRampDuration: Float32 = 0.1
-        /// Ramp duration when restoring (smooth transition)
         static let restoreRampDuration: Float32 = 0.3
     }
     
@@ -57,17 +50,14 @@ final class AudioFeedbackService {
     
     // MARK: - Sound Playback
     
-    /// Play sound when recording starts.
     func playStartSound() {
         startSound?.play()
     }
     
-    /// Play sound when transcription succeeds.
     func playSuccessSound() {
         endSound?.play()
     }
     
-    /// Play sound when transcription fails.
     func playErrorSound() {
         errorSound?.play()
     }
@@ -80,9 +70,6 @@ final class AudioFeedbackService {
     
     // MARK: - Volume Ducking (using AudioDeviceDuck API)
     
-    /// Duck other audio during recording using CoreAudio's AudioDeviceDuck.
-    /// This lowers other audio by ~20dB while allowing our sounds to play at full volume.
-    /// Call this when recording starts.
     func duckVolume() {
         guard duckedDeviceID == nil else { return }
         
@@ -102,7 +89,6 @@ final class AudioFeedbackService {
         }
     }
     
-    /// Restore audio volume after recording ends.
     /// Call this when recording stops (success, error, or cancel).
     func restoreVolume() {
         guard let deviceID = duckedDeviceID else { return }
@@ -133,7 +119,6 @@ final class AudioFeedbackService {
         return sound
     }
     
-    /// Get the default output audio device ID
     private func getDefaultOutputDevice() -> AudioDeviceID {
         var deviceID = kAudioObjectUnknown
         var propertySize = UInt32(MemoryLayout<AudioDeviceID>.size)
