@@ -6,13 +6,13 @@ Pushing a `v<version>` tag starts `.github/workflows/release.yml`. The workflow 
 
 ## Required Sparkle secret
 
-The repository already contains the Sparkle public key in `OpenDictation/App/Info.plist`. Store its matching private key as the `SPARKLE_PRIVATE_KEY` GitHub Actions secret. The tag workflow stops before building if this secret is absent. A published update without a Sparkle signature would be unusable and must not enter the appcast.
+The repository already contains the Sparkle public key in `OpenDictation/App/Info.plist`. Store its matching private key as the `SPARKLE_PRIVATE_KEY` GitHub Actions secret. The secret must not begin with a space or an empty line, because the workflow reads only its first line. The tag workflow stops before building if this secret is absent. A published update without a Sparkle signature would be unusable and must not enter the appcast.
 
 Generate a new key pair only when deliberately rotating the update key:
 
 ```bash
-brew install --cask sparkle
-generate_keys
+make build
+"$(find build/SourcePackages/artifacts -type f -name generate_keys -print -quit)"
 ```
 
 Changing the public key requires a migration plan for installed copies of the app. Do not replace it as part of a routine release.
@@ -48,7 +48,7 @@ git push origin v1.2.0
 
 After the workflow finishes, verify the GitHub release asset, its signing note, and, for a stable version, the new `appcast.xml` entry.
 
-The tagged commit must be in the current `main` history. If `main` advances while the release runs, the workflow reapplies the appcast update to the latest feed and retries the normal fast-forward push up to three times. It never force-pushes.
+The tagged commit must be in the current `main` history. If `main` advances while the release runs, the workflow reapplies the appcast update to the latest feed and tries the normal fast-forward push up to three times. It never force-pushes.
 
 ### Prereleases
 
