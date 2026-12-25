@@ -2,7 +2,7 @@
 
 Pull requests build an unsigned Release app through `make ci`. No signing credentials are available to pull request jobs. Maintainers can also run `make dmg` to create an ad hoc signed DMG for local testing. Neither path publishes an update.
 
-Pushing a `v<version>` tag starts `.github/workflows/release.yml`. The workflow builds the tagged commit from scratch, verifies the bundled resources, creates `OpenDictation.dmg`, signs it for Sparkle, and stages a draft GitHub release. It then checks out the latest `main` in a separate worktree, adds the release to the existing `appcast.xml`, and publishes the draft after the appcast commit reaches `main`.
+Pushing a `v<version>` tag starts `.github/workflows/release.yml`. The workflow builds the tagged commit from scratch, verifies the bundled resources, creates `OpenDictation.dmg`, signs it for Sparkle, and stages a draft GitHub release. It then publishes the draft. For a stable version, it also checks that the DMG can be downloaded, checks out the latest `main` in a separate worktree, and adds the release to the existing `appcast.xml`. Installed apps are offered the update once that commit reaches `main`, so the download is always public first.
 
 ## Required Sparkle secret
 
@@ -46,6 +46,18 @@ git tag v1.2.0
 git push origin v1.2.0
 ```
 
-Use a SemVer prerelease suffix such as `v1.2.0-beta.1` when appropriate. After the workflow finishes, verify the GitHub release asset, its signing note, and the new `appcast.xml` entry.
+After the workflow finishes, verify the GitHub release asset, its signing note, and, for a stable version, the new `appcast.xml` entry.
 
-The tagged commit must be in the current `main` history. If `main` advances while the release runs, the workflow reapplies the appcast update to the latest feed and retries the normal fast-forward push up to three times. It never force-pushes. If all attempts fail, the GitHub release remains a draft.
+The tagged commit must be in the current `main` history. If `main` advances while the release runs, the workflow reapplies the appcast update to the latest feed and retries the normal fast-forward push up to three times. It never force-pushes.
+
+### Prereleases
+
+Use a SemVer prerelease suffix such as `v1.2.0-beta.1` when appropriate. The workflow publishes it as a GitHub prerelease and leaves `appcast.xml` unchanged, because every installed app reads that feed. Testers must download a prerelease from GitHub themselves until the app has a separate beta channel.
+
+### If a release fails
+
+- **Before the release is published:** nothing is public. At most, a draft release is left behind. Fix the cause and rerun the failed job, which reuses that draft.
+- **After the release is published, but before `appcast.xml` is updated:** the DMG is public on GitHub, but installed apps are not offered it. Fix the cause, such as a branch rule that blocks the push, and rerun the failed job. It rebuilds the same tag with the same build number, replaces the DMG on the release, and adds the new signature to the feed. Do not add the entry by hand while a rerun is possible, because the signature must match the DMG that is on the release.
+- **After `appcast.xml` is updated:** the update is live. The workflow refuses to run again for a version that is in the feed, because replacing its DMG would break the update for installed apps. Release a new version instead.
+
+A rerun always builds the commit that was tagged. If the fix needs a new commit, or GitHub no longer offers the rerun, release a new version.

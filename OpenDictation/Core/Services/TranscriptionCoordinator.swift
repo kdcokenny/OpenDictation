@@ -194,6 +194,9 @@ actor TranscriptionCoordinator {
                     return "Choose an engine that supports your language in Settings."
                 }
                 if let version = engine.parakeetVersion {
+                    if await ParakeetModelManager.shared.readiness[version] == .downloading {
+                        return "\(engine.displayName) is still being prepared."
+                    }
                     return await ParakeetModelManager.shared.isDownloaded(version)
                         ? nil : "Download \(engine.displayName) in Settings."
                 }
@@ -205,7 +208,7 @@ actor TranscriptionCoordinator {
                 return await manager.selectedModel == nil ? "Download and choose a Whisper model in Settings." : nil
             case .cloud:
                 _ = try CloudTranscriptionConfiguration.load().endpoint()
-                guard let key = KeychainService.shared.load(KeychainService.Key.apiKey),
+                guard let key = try KeychainService.shared.load(KeychainService.Key.apiKey),
                       !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     return "Add your API key in Settings."
                 }

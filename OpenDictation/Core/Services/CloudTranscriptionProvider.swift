@@ -49,7 +49,7 @@ enum TranscriptionError: Error, LocalizedError {
 actor CloudTranscriptionProvider: TranscriptionProvider {
 
     typealias UploadHandler = @Sendable (URLRequest, Data) async throws -> (Data, URLResponse)
-    typealias APIKeyProvider = @Sendable () -> String?
+    typealias APIKeyProvider = @Sendable () throws -> String?
     
     // MARK: - Singleton
     
@@ -72,7 +72,7 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
     private init(
         session: URLSession = CloudTranscriptionProvider.makeSession(),
         apiKeyProvider: @escaping APIKeyProvider = {
-            KeychainService.shared.load(KeychainService.Key.apiKey)
+            try KeychainService.shared.load(KeychainService.Key.apiKey)
         }
     ) {
         self.session = session
@@ -121,7 +121,7 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
         }
 
         // Get API key from the configured credential source.
-        let apiKey = apiKeyProvider()?
+        let apiKey = try apiKeyProvider()?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard let apiKey,
               !apiKey.isEmpty else {

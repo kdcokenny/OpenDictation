@@ -137,6 +137,24 @@ final class DictationDictionaryTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Vocabulary: Parakeet, María."))
     }
 
+    @MainActor
+    func testVocabularyTextAcceptsWindowsLineEndings() throws {
+        let entries = DictionarySettingsView.vocabularyEntries(in: "Alpha\r\nBeta\nGamma\r\n")
+
+        XCTAssertEqual(entries, ["Alpha", "Beta", "Gamma"])
+        XCTAssertNoThrow(try DictationDictionary(vocabulary: entries))
+        XCTAssertEqual(DictionarySettingsView.vocabularyEntries(in: " \r\n"), [])
+    }
+
+    @MainActor
+    func testVocabularyTextStillRejectsBlankLines() {
+        let entries = DictionarySettingsView.vocabularyEntries(in: "Alpha\r\n\r\nBeta")
+
+        XCTAssertThrowsError(try DictationDictionary(vocabulary: entries)) {
+            XCTAssertEqual($0 as? DictationDictionary.ValidationError, .emptyVocabularyEntry)
+        }
+    }
+
     func testPromptVocabularyIsCapped() throws {
         let terms = (1...60).map { "term\($0)" }
         let dictionary = try DictationDictionary(vocabulary: terms)

@@ -47,7 +47,8 @@ final class KeychainService: @unchecked Sendable {
   /// Retrieves a string value from the Keychain.
   /// - Parameter key: The key to look up
   /// - Returns: The stored string value, or nil if not found
-  func load(_ key: String) -> String? {
+  /// - Throws: `KeychainError` when an item may exist but can't be read, e.g. access was denied
+  func load(_ key: String) throws -> String? {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
@@ -59,10 +60,11 @@ final class KeychainService: @unchecked Sendable {
     var result: AnyObject?
     let status = SecItemCopyMatching(query as CFDictionary, &result)
     
-    guard status == errSecSuccess,
-          let data = result as? Data,
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess else { throw KeychainError(status: status) }
+    guard let data = result as? Data,
           let string = String(data: data, encoding: .utf8) else {
-      return nil
+      throw KeychainError(status: errSecDecode)
     }
     
     return string
@@ -81,6 +83,16 @@ final class KeychainService: @unchecked Sendable {
     
     let status = SecItemDelete(query as CFDictionary)
     return status == errSecSuccess || status == errSecItemNotFound
+  }
+}
+
+/// A Keychain item that may exist but can't be read.
+struct KeychainError: LocalizedError {
+  let status: OSStatus
+
+  var errorDescription: String? {
+    let reason = SecCopyErrorMessageString(status, nil) as String? ?? "error \(status)"
+    return "Couldn't read the API key from the Keychain: \(reason)"
   }
 }
 

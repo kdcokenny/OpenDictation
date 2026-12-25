@@ -248,6 +248,50 @@ final class CloudTranscriptionProviderTests: XCTestCase {
         XCTAssertEqual(endpoint.query, "api-version=2024-02-01")
     }
 
+    func testEndpointAcceptsAnUppercaseScheme() throws {
+        let configuration = CloudTranscriptionConfiguration(
+            baseURL: "HTTPS://api.groq.com/openai/v1", model: "whisper-1", language: "", temperature: 0
+        )
+        XCTAssertEqual(
+            try configuration.endpoint().absoluteString,
+            "https://api.groq.com/openai/v1/audio/transcriptions"
+        )
+    }
+
+    func testBlankModelResolvesToTheFallbackForEveryService() {
+        XCTAssertEqual(CloudTranscriptionConfiguration.resolvedModelName(""), "whisper-1")
+        XCTAssertEqual(CloudTranscriptionConfiguration.resolvedModelName(" \n"), "whisper-1")
+        XCTAssertEqual(CloudTranscriptionConfiguration.resolvedModelName(" my-model "), "my-model")
+        for baseURL in ["https://api.openai.com/v1", "https://api.groq.com/openai/v1", "http://localhost:8000"] {
+            let configuration = CloudTranscriptionConfiguration(
+                baseURL: baseURL, model: " ", language: "", temperature: 0
+            )
+            XCTAssertEqual(configuration.modelName, "whisper-1")
+        }
+    }
+
+    func testMissingKeychainItemLoadsAsNil() throws {
+        XCTAssertNil(try KeychainService.shared.load("CloudTranscriptionProviderTests-\(UUID().uuidString)"))
+    }
+
+    func testDeniedKeychainAccessIsNotReportedAsAMissingKey() async throws {
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: { throw KeychainError(status: errSecAuthFailed) },
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
+            XCTFail("Must not upload audio without a key")
+            return try Self.successResponse(text: "Unexpected")
+        }
+
+        do {
+            _ = try await sut.transcribe(audioURL: audioURL, context: .prose)
+            XCTFail("Expected a Keychain error")
+        } catch let error as KeychainError {
+            XCTAssertEqual(error.status, errSecAuthFailed)
+            XCTAssertTrue(error.localizedDescription.hasPrefix("Couldn't read the API key from the Keychain"))
+        }
+    }
+
     func testInvalidEndpointFailsBeforeUploadingAudio() async throws {
         let configuration = CloudTranscriptionConfiguration(
             baseURL: "file:///tmp/transcriptions", model: "whisper-1",
