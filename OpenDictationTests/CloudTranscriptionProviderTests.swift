@@ -175,9 +175,10 @@ final class CloudTranscriptionProviderTests: XCTestCase {
         let cacheDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("CloudTranscriptionProviderTests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: cacheDirectory) }
-        let history = DictationHistoryService(cacheDirectory: cacheDirectory) { audioURL, context in
-            try await sut.transcribe(audioURL: audioURL, context: context)
-        }
+        let history = DictationHistoryService(
+            cacheDirectory: cacheDirectory,
+            transcribe: { try await sut.transcribe(audioURL: $0, context: $1) }
+        )
         let id = history.createEntry(audioURL: audioURL, context: .prose)
         history.markTranscriptionFailed(id: id, message: "Previous failure")
 
