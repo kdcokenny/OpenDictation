@@ -43,10 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The session that currently owns the microphone recorder.
     private var recordingSessionID: UUID?
 
-    /// Tasks and files remain keyed by session until their own cleanup finishes.
+    /// Each task and its file stay keyed by session until their own cleanup finishes.
     /// This prevents an older task from deleting a newer recording.
-    private var transcriptionTasks: [UUID: Task<Void, Never>] = [:]
-    private var transcriptionAudioURLs: [UUID: URL] = [:]
+    private var transcriptions: [UUID: (task: Task<Void, Never>, audioURL: URL)] = [:]
     private var heldHotkeySessionID: UUID?
     
     // MARK: - NSApplicationDelegate
@@ -402,8 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             
             // Start transcription task
-            self.transcriptionAudioURLs[sessionID] = audioURL
-            self.transcriptionTasks[sessionID] = Task { [weak self] in
+            let task = Task { [weak self] in
                 defer {
                     self?.finishTranscriptionWork(sessionID: sessionID, audioURL: audioURL)
                 }
@@ -446,6 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     }
                 }
             }
+            self.transcriptions[sessionID] = (task, audioURL)
         }
 
         recordingService.onRecordingError = { [weak self] error in
@@ -676,7 +675,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func cancelSessionWork(sessionID: UUID) {
-        transcriptionTasks[sessionID]?.cancel()
+        transcriptions[sessionID]?.task.cancel()
         heldHotkeySessionID = nil
         discardCurrentHistoryEntry()
 
@@ -690,20 +689,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func finishTranscriptionWork(sessionID: UUID, audioURL: URL) {
         recordingService.deleteRecording(at: audioURL)
-        transcriptionAudioURLs[sessionID] = nil
-        transcriptionTasks[sessionID] = nil
+        transcriptions[sessionID] = nil
     }
 
     private func cleanupAllSessionWork() {
-        for task in transcriptionTasks.values {
-            task.cancel()
+        for transcription in transcriptions.values {
+            transcription.task.cancel()
+            recordingService.deleteRecording(at: transcription.audioURL)
         }
 
         if let audioURL = try? recordingService.stopRecording() {
-            recordingService.deleteRecording(at: audioURL)
-        }
-
-        for audioURL in transcriptionAudioURLs.values {
             recordingService.deleteRecording(at: audioURL)
         }
     }
