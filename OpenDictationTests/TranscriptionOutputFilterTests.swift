@@ -108,7 +108,9 @@ final class TranscriptionOutputFilterTests: XCTestCase {
             ("Done. Uh, um. Next.", "Done. Next."),
             ("Um... I think so.", "I think so."),
             ("Hmm?", ""),
-            ("Wait, um; next.", "Wait; next.")
+            ("Wait, um; next.", "Wait; next."),
+            ("I think, um", "I think"),
+            ("First, uh\nsecond", "First\nsecond")
         ]
         for (text, expected) in cases {
             XCTAssertEqual(
@@ -126,10 +128,11 @@ final class TranscriptionOutputFilterTests: XCTestCase {
         )
     }
 
-    func testAnnotationRemovalLeavesNoSpaceBeforePunctuation() {
+    func testMarkerRemovalLeavesNoSpaceBeforePunctuation() {
         let cases = [
             ("Hello (laughter). Wait (music), go.", "Hello. Wait, go."),
             ("Hello (laughter)… Go.", "Hello… Go."),
+            ("Hello <|nospeech|>.", "Hello."),
             ("Ça va ?", "Ça va ?")
         ]
         for (text, expected) in cases {

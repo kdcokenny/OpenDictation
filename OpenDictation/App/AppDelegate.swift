@@ -694,6 +694,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - Screen Change Handling
     
     /// Rebuilds the notch UI. Called on launch and any time screen parameters change.
+    /// Follows the stateless "destroy and recreate" pattern from NotchDrop.
     ///
     /// The notification also fires for other displays and for EDR changes, so an active
     /// dictation is interrupted only when the notch screen itself changed.

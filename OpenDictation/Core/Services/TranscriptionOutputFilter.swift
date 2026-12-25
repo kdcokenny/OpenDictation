@@ -27,11 +27,13 @@ struct TranscriptionOutputFilter {
         let annotation = #"(?:\[\s*"# + artifactNamePattern
             + #"\s*\]|\(\s*"# + artifactNamePattern
             + #"\s*\)|\{\s*"# + artifactNamePattern + #"\s*\})"#
-        // An annotation directly before punctuation also takes the space before it.
-        let annotationPattern = #"(?i)(?:[\t ]*"# + annotation + #"(?=[.,!?;:…])|"# + annotation + ")"
-        let controlTokenPattern = #"(?i)<\|"# + whisperControlNamePattern + #"\|>"#
-        var result = replacingMatches(in: text, pattern: annotationPattern)
-        result = replacingMatches(in: result, pattern: controlTokenPattern)
+        let controlToken = #"<\|"# + whisperControlNamePattern + #"\|>"#
+        var result = text
+        for marker in [annotation, controlToken] {
+            // A marker directly before punctuation also takes the space before it.
+            let pattern = #"(?i)(?:[\t ]*"# + marker + #"(?=[.,!?;:…])|"# + marker + ")"
+            result = replacingMatches(in: result, pattern: pattern)
+        }
 
         if removeFillerWords {
             result = removeFillers(from: result, language: language)
@@ -55,8 +57,8 @@ struct TranscriptionOutputFilter {
         let pattern = "(?im)(?:"
             // The filler is the whole sentence: remove its punctuation too.
             + #"(?<=^|[.!?…])(?:[\t ]*"# + filler + #",?)+[.!?…]+"#
-            // The filler ends a sentence: keep the punctuation, drop the comma and space before the filler.
-            + #"|(?:,?[\t ]*"# + filler + #")+(?=[.!?…;:])"#
+            // The filler ends a sentence or line: keep the punctuation, drop the comma and space before the filler.
+            + #"|(?:,?[\t ]*"# + filler + #")+(?=[.!?…;:]|[\t ]*$)"#
             // Anywhere else: drop the filler and the comma after it.
             + "|" + filler + ",?)"
         return replacingMatches(in: text, pattern: pattern)
