@@ -30,13 +30,13 @@ Open Dictation records from a chosen microphone, transcribes the finished record
 - macOS 14 Sonoma or later
 - Apple silicon Mac
 - Microphone permission
-- Accessibility permission for automatic paste
+- Accessibility permission for automatic paste and for cancelling with Escape
 
 ## Install
 
 1. [Download the latest DMG](https://github.com/kdcokenny/OpenDictation/releases/latest/download/OpenDictation.dmg).
 2. Drag Open Dictation to Applications.
-3. For an unsigned build, remove its quarantine attribute:
+3. If the release notes say the build is not notarized, remove its quarantine attribute:
 
    ```bash
    xattr -rd com.apple.quarantine /Applications/OpenDictation.app

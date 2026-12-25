@@ -22,6 +22,6 @@ Create a git commit for the current changes.
    - Focus on WHY, not just WHAT
    - No AI attribution or watermarks
 
-4. **Commit**: Run `git commit -m "<message>"`. If pre-commit hooks modify files, amend to include them.
+4. **Commit**: Run `git commit -m "<message>"`.
 
 5. **Report**: Show commit hash, message, and files committed.
