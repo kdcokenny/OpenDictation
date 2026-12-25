@@ -117,12 +117,9 @@ final class TextInsertionService {
         let delay = clipboardRestoreDelay
 
         clipboardRestoreTask = Task { [weak self] in
-            do {
-                try await Task.sleep(for: delay)
-            } catch {
-                return
-            }
-
+            try? await Task.sleep(for: delay)
+            // A newer paste may have cancelled this task just after its sleep ended.
+            guard !Task.isCancelled else { return }
             self?.restoreClipboard()
         }
     }
