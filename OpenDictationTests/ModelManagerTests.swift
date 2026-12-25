@@ -312,39 +312,6 @@ final class ModelManagerTests: XCTestCase {
         }
     }
 
-    func testAsyncValidatorCancelsDuringHashing() async throws {
-        let path = tempDirectory.appendingPathComponent(bundledModel.filename)
-        try validModelContents.write(to: path)
-        let hashGate = BlockingOperationGate()
-        let model = bundledModel
-
-        let validation = Task.detached {
-            try await ModelFileValidator.validateAsync(
-                fileAt: path,
-                for: model,
-                onHashChunk: { hashGate.pause() }
-            )
-        }
-        await fulfillment(of: [hashGate.started], timeout: 5)
-        validation.cancel()
-        let cancellationHappenedDuringHashing = !hashGate.hasFinished
-        hashGate.resume()
-
-        var observedCancellation = false
-        do {
-            try await validation.value
-            XCTFail("Expected validation to be cancelled")
-        } catch is CancellationError {
-            observedCancellation = true
-        } catch {
-            XCTFail("Expected CancellationError, got \(error)")
-        }
-
-        XCTAssertTrue(observedCancellation)
-        XCTAssertTrue(cancellationHappenedDuringHashing)
-        XCTAssertTrue(hashGate.hasFinished)
-    }
-
     func testResponseValidatorRejectsHTTPError() throws {
         let response = HTTPURLResponse(
             url: URL(string: "https://example.com/model.bin")!,

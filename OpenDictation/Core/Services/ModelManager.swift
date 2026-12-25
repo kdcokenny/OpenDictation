@@ -343,21 +343,13 @@ final class ModelManager: ObservableObject {
         }
 
         do {
-            let temporaryURL = try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
-                    downloader.completionHandler = { continuation.resume(with: $0) }
-                    downloader.start(url: url, allowsMeteredNetwork: allowsMeteredNetwork)
-                }
-            } onCancel: {
-                Task { @MainActor in
-                    downloader.cancel()
-                }
+            let temporaryURL = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
+                downloader.completionHandler = { continuation.resume(with: $0) }
+                downloader.start(url: url, allowsMeteredNetwork: allowsMeteredNetwork)
             }
 
             defer { try? FileManager.default.removeItem(at: temporaryURL) }
-            try Task.checkCancellation()
             try await ModelFileValidator.validateAsync(fileAt: temporaryURL, for: model)
-            try Task.checkCancellation()
             try installValidatedModel(from: temporaryURL, to: destinationURL)
 
             logger.info("Downloaded \(model.name) to \(destinationURL.path)")
@@ -779,44 +771,14 @@ enum ModelValidationError: LocalizedError, Equatable {
 enum ModelFileValidator {
     private static let readChunkSize = 1_048_576
 
-    static func validateAsync(
-        fileAt url: URL,
-        for model: WhisperModel,
-        onHashChunk: (@Sendable () -> Void)? = nil
-    ) async throws {
+    static func validateAsync(fileAt url: URL, for model: WhisperModel) async throws {
         let task = Task.detached(priority: .utility) {
-            try validate(
-                fileAt: url,
-                for: model,
-                checkingCancellation: true,
-                onHashChunk: onHashChunk
-            )
+            try validate(fileAt: url, for: model)
         }
-        return try await withTaskCancellationHandler {
-            try await task.value
-        } onCancel: {
-            task.cancel()
-        }
+        try await task.value
     }
 
-    static func validate(
-        fileAt url: URL,
-        for model: WhisperModel
-    ) throws {
-        try validate(
-            fileAt: url,
-            for: model,
-            checkingCancellation: false,
-            onHashChunk: nil
-        )
-    }
-
-    private static func validate(
-        fileAt url: URL,
-        for model: WhisperModel,
-        checkingCancellation: Bool,
-        onHashChunk: (@Sendable () -> Void)?
-    ) throws {
+    static func validate(fileAt url: URL, for model: WhisperModel) throws {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         let actualByteCount = (attributes[.size] as? NSNumber)?.int64Value ?? -1
         guard actualByteCount == model.expectedByteCount else {
@@ -826,11 +788,7 @@ enum ModelFileValidator {
             )
         }
 
-        let actualSHA256 = try sha256(
-            fileAt: url,
-            checkingCancellation: checkingCancellation,
-            onHashChunk: onHashChunk
-        )
+        let actualSHA256 = try sha256(fileAt: url)
         guard actualSHA256 == model.sha256.lowercased() else {
             throw ModelValidationError.checksumMismatch(
                 expected: model.sha256.lowercased(),
@@ -839,20 +797,12 @@ enum ModelFileValidator {
         }
     }
 
-    private static func sha256(
-        fileAt url: URL,
-        checkingCancellation: Bool,
-        onHashChunk: (@Sendable () -> Void)?
-    ) throws -> String {
+    private static func sha256(fileAt url: URL) throws -> String {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
 
         var hasher = SHA256()
         while let data = try file.read(upToCount: readChunkSize), !data.isEmpty {
-            onHashChunk?()
-            if checkingCancellation {
-                try Task.checkCancellation()
-            }
             hasher.update(data: data)
         }
 
@@ -916,12 +866,6 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
         config.allowsExpensiveNetworkAccess = allowsMeteredNetwork
         config.allowsConstrainedNetworkAccess = allowsMeteredNetwork
         return config
-    }
-    
-    /// Cancels the download.
-    func cancel() {
-        downloadSession?.invalidateAndCancel()
-        downloadSession = nil
     }
     
     // MARK: - URLSessionDownloadDelegate
