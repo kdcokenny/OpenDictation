@@ -27,7 +27,7 @@ final class HotkeyTests: XCTestCase {
     
     func testDefaultShortcutRegistration() {
         let name = KeyboardShortcuts.Name.toggleDictation
-        let defaultShortcut = KeyboardShortcuts.getShortcut(for: name)
+        let defaultShortcut = name.defaultShortcut
         
         XCTAssertNotNil(defaultShortcut)
         XCTAssertEqual(defaultShortcut?.key, .space)

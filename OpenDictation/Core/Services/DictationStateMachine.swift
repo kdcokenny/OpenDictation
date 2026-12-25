@@ -12,6 +12,11 @@ enum DictationState: Equatable {
     case error(message: String)
     case empty
     case cancelled
+
+    /// Whether Escape can still cancel the dictation.
+    var isCancellable: Bool {
+        self == .recording || self == .processing
+    }
 }
 
 /// Events that trigger state transitions.

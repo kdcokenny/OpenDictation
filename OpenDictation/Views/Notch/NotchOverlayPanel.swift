@@ -33,6 +33,9 @@ final class NotchOverlayPanel {
     private var hostingView: NSHostingView<NotchDictationView>?
     private let viewModel = NotchViewModel()
     private let screen: NSScreen
+    /// The screen's position and notch when this panel was built. `NSScreen` itself is live.
+    private let screenFrame: CGRect
+    private let notchSize: CGSize
     
     /// Callback when dismiss animation completes.
     var onDismissCompleted: (() -> Void)?
@@ -45,13 +48,11 @@ final class NotchOverlayPanel {
         return window?.isVisible == true
     }
     
-    /// Whether the panel is in a healthy state (window exists and is valid).
+    /// Whether the panel can be shown as is.
     /// Used for defensive recovery when the window may have become stale.
     var isHealthy: Bool {
-        guard let window = window else {
-            logger.debug("Health check: window is nil")
-            return false
-        }
+        // show() creates the window on first use.
+        guard let window else { return true }
         
         guard window.contentView != nil else {
             logger.warning("Health check: contentView is nil")
@@ -81,11 +82,18 @@ final class NotchOverlayPanel {
     /// - Parameter screen: The screen with a hardware notch.
     init(screen: NSScreen) {
         self.screen = screen
+        screenFrame = screen.frame
+        notchSize = screen.notchSize
         // Configure viewModel with hardware notch size (mew-notch pattern)
-        viewModel.configure(hardwareNotchSize: screen.notchSize)
+        viewModel.configure(hardwareNotchSize: notchSize)
     }
     
     // MARK: - Public Methods
+
+    /// Whether this panel was built for the screen's current position and notch.
+    func matches(_ screen: NSScreen) -> Bool {
+        screen.frame == screenFrame && screen.notchSize == notchSize
+    }
     
     /// Shows the panel with expand animation.
     /// - Parameter isRetry: Whether this is a retry attempt after a recovery action.
@@ -143,7 +151,9 @@ final class NotchOverlayPanel {
         
         // Apply 100ms render delay before expanding
         DispatchQueue.main.asyncAfter(deadline: .now() + NotchWindow.renderDelay) { [weak self] in
-            self?.viewModel.expand()
+            // A quick cancel can call hide() before this delay ends.
+            guard let self, !self.isDismissing else { return }
+            self.viewModel.expand()
         }
     }
     

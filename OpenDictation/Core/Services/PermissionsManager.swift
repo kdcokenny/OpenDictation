@@ -235,9 +235,12 @@ final class PermissionsManager: ObservableObject {
             
         case .denied, .restricted:
             isMicrophoneGranted = false
-            // Show alert with choice instead of auto-opening Settings (CodeLooper pattern)
-            showMicrophonePermissionDeniedAlert()
+            // End the session first. The alert blocks this call, and runs outside the main
+            // queue's current job so the queue can still dismiss the panel behind it.
             completion(false)
+            RunLoop.main.perform {
+                MainActor.assumeIsolated { self.showMicrophonePermissionDeniedAlert() }
+            }
             
         @unknown default:
             isMicrophoneGranted = false

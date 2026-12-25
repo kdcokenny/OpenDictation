@@ -80,7 +80,7 @@ struct NotchWaveformView: View {
                 updateAnimation(at: newTime)
             }
         }
-        .onChange(of: state) { oldState, newState in
+        .onChange(of: state, initial: true) { oldState, newState in
             handleStateChange(from: oldState, to: newState)
         }
     }
@@ -103,8 +103,10 @@ struct NotchWaveformView: View {
         case .recording:
             updateRecordingAnimation(at: time)
         case .processing:
-            // Processing uses direct calculation in barHeight, no state update needed
-            break
+            // Keep the ripple heights so the closing animation starts from the bars on screen.
+            for i in 0..<barCount {
+                currentScales[i] = processingHeight(for: i, at: time) / totalHeight
+            }
         case .error:
             updateErrorAnimation(at: time)
         case .empty:

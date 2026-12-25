@@ -26,7 +26,10 @@ final class CloudTranscriptionProviderTests: XCTestCase {
 
     func testTransientTimeoutRetriesAndReturnsTranscript() async throws {
         let attempts = AttemptCounter()
-        let sut = CloudTranscriptionProvider(apiKeyProvider: Self.testAPIKey) { _, _ in
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
             if attempts.increment() == 1 {
                 throw URLError(.timedOut)
             }
@@ -42,7 +45,10 @@ final class CloudTranscriptionProviderTests: XCTestCase {
 
     func testRepeatedTimeoutReturnsSimpleTimeoutMessage() async throws {
         let attempts = AttemptCounter()
-        let sut = CloudTranscriptionProvider(apiKeyProvider: Self.testAPIKey) { _, _ in
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
             attempts.increment()
             throw URLError(.timedOut)
         }
@@ -63,7 +69,10 @@ final class CloudTranscriptionProviderTests: XCTestCase {
 
     func testCancellationIsNotMappedToNetworkError() async throws {
         let attempts = AttemptCounter()
-        let sut = CloudTranscriptionProvider(apiKeyProvider: Self.testAPIKey) { _, _ in
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
             attempts.increment()
             throw CancellationError()
         }
@@ -80,7 +89,10 @@ final class CloudTranscriptionProviderTests: XCTestCase {
 
     func testNonTransientUploadErrorDoesNotRetry() async throws {
         let attempts = AttemptCounter()
-        let sut = CloudTranscriptionProvider(apiKeyProvider: Self.testAPIKey) { _, _ in
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
             attempts.increment()
             throw URLError(.userAuthenticationRequired)
         }
@@ -95,7 +107,10 @@ final class CloudTranscriptionProviderTests: XCTestCase {
 
     func testHTTPErrorDoesNotRetry() async throws {
         let attempts = AttemptCounter()
-        let sut = CloudTranscriptionProvider(apiKeyProvider: Self.testAPIKey) { _, _ in
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
             attempts.increment()
             return try Self.response(
                 statusCode: 401,
@@ -110,6 +125,79 @@ final class CloudTranscriptionProviderTests: XCTestCase {
             XCTAssertEqual(attempts.count, 1)
             XCTAssertTrue(error.localizedDescription.contains("Server error (401): Invalid API key"))
         }
+    }
+
+    func testHTTPErrorWithNumericCodeShowsServerMessage() async throws {
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
+            try Self.response(
+                statusCode: 400,
+                body: #"{"error":{"message":"Audio too long","type":"BadRequestError","code":400}}"#
+            )
+        }
+
+        do {
+            _ = try await sut.transcribe(audioURL: audioURL, context: .prose)
+            XCTFail("Expected API request failure")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Server error (400): Audio too long")
+        }
+    }
+
+    func testOfflineUploadRetriesOnceThenFails() async throws {
+        let attempts = AttemptCounter()
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
+            attempts.increment()
+            throw URLError(.notConnectedToInternet)
+        }
+
+        do {
+            _ = try await sut.transcribe(audioURL: audioURL, context: .prose)
+            XCTFail("Expected network failure")
+        } catch TranscriptionError.networkError {
+            XCTAssertEqual(attempts.count, 2)
+        }
+    }
+
+    @MainActor
+    func testEmptyCloudTranscriptEndsAsEmptyDictation() async throws {
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
+            try Self.successResponse(text: "")
+        }
+        let cacheDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CloudTranscriptionProviderTests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheDirectory) }
+        let history = DictationHistoryService(
+            cacheDirectory: cacheDirectory,
+            transcribe: { try await sut.transcribe(audioURL: $0, context: $1) }
+        )
+        let id = history.createEntry(audioURL: audioURL, context: .prose)
+        history.markTranscriptionFailed(id: id, message: "Previous failure")
+
+        await history.retryTranscription(id: id)
+
+        XCTAssertEqual(history.entries.first?.transcriptionStatus, .empty)
+    }
+
+    func testBlankTranscriptIsReturnedAsNoSpeech() async throws {
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
+            try Self.successResponse(text: " ")
+        }
+
+        let text = try await sut.transcribe(audioURL: audioURL, context: .prose)
+
+        XCTAssertEqual(text, "")
     }
 
     func testGPTTranscribeUsesLanguageArrayAndPreservesTechnicalText() async throws {
@@ -187,6 +275,11 @@ final class CloudTranscriptionProviderTests: XCTestCase {
     private static func testAPIKey() -> String? {
         "test-api-key"
     }
+
+    private static let testConfiguration = CloudTranscriptionConfiguration(
+        baseURL: "https://api.openai.com/v1", model: "whisper-1",
+        language: "auto", temperature: 0
+    )
 
     private static func response(statusCode: Int, body: String) throws -> (Data, URLResponse) {
         let url = try XCTUnwrap(URL(string: "https://api.openai.com/v1/audio/transcriptions"))

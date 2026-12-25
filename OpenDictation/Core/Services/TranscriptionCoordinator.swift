@@ -72,7 +72,7 @@ actor TranscriptionCoordinator {
             text = try await CloudTranscriptionProvider.shared.transcribe(audioURL: audioURL, context: context)
         }
         try Task.checkCancellation()
-        return dictionary.apply(to: TranscriptionOutputFilter.filter(text))
+        return dictionary.apply(to: TranscriptionOutputFilter.filter(text, language: language))
     }
 
     /// Serializes transcription while allowing a cancelled caller to leave the FIFO queue.

@@ -43,11 +43,17 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
         var decoderState = try TdtDecoderState(
             decoderLayers: version.fluidAudioVersion.decoderLayers
         )
-        let result = try await manager.transcribe(
-            audioURL,
-            decoderState: &decoderState,
-            language: language
-        )
+        let result: ASRResult
+        do {
+            result = try await manager.transcribe(
+                audioURL,
+                decoderState: &decoderState,
+                language: language
+            )
+        } catch ASRError.invalidAudioData {
+            // FluidAudio throws this only for audio shorter than 0.3 s: nothing was said.
+            return ""
+        }
         try Task.checkCancellation()
 
         logger.info("Parakeet \(self.version.rawValue) transcription completed")

@@ -118,7 +118,7 @@ final class RecordingService: NSObject, ObservableObject {
         audioLevel = 0
 
         if let stopError {
-            logger.error("Couldn't stop recording cleanly: \(stopError.localizedDescription)")
+            logger.error("Couldn't stop recording cleanly: \(stopError.localizedDescription, privacy: .public)")
             if let recordingURL {
                 deleteRecording(at: recordingURL)
             }
@@ -167,19 +167,22 @@ final class RecordingService: NSObject, ObservableObject {
         }
 
         let recordingError = RecordingError.recordingFailed(error)
-        logger.error("\(recordingError.localizedDescription)")
+        logger.error("\(recordingError.localizedDescription, privacy: .public)")
         onRecordingError?(recordingError, failedURL)
     }
 
     private func startLevelMetering() {
-        levelTimer = Timer.scheduledTimer(
-            withTimeInterval: AudioMetering.updateInterval,
+        let timer = Timer(
+            timeInterval: AudioMetering.updateInterval,
             repeats: true
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.updateAudioLevel()
             }
         }
+        // Common modes keep the level live while a menu is open.
+        RunLoop.main.add(timer, forMode: .common)
+        levelTimer = timer
     }
 
     private func stopLevelMetering() {

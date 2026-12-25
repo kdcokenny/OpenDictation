@@ -6,8 +6,15 @@ struct OpenDictationApp: App {
     
     var body: some Scene {
         // No window group - this is a menu bar only app
+        // AppDelegate owns the Settings window. The scene exists because App needs one.
         Settings {
-            SettingsView()
+            EmptyView()
+        }
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") { appDelegate.openSettings() }
+                    .keyboardShortcut(",")
+            }
         }
     }
 }
