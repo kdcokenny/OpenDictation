@@ -55,7 +55,7 @@ final class ModelManager: ObservableObject {
     private let bundledModel: WhisperModel
     
     /// Network path monitor for Wi-Fi detection (used for synchronous currentPath access)
-    private let networkMonitor = NWPathMonitor()
+    private let networkMonitor: NWPathMonitor
     
     // MARK: - Initialization
     
@@ -63,6 +63,7 @@ final class ModelManager: ObservableObject {
         modelsDirectory: URL? = nil,
         models: [WhisperModel] = PredefinedModels.all,
         capabilities: SystemCapabilities = .current,
+        networkMonitor: NWPathMonitor = NWPathMonitor(),
         modelScanner: @escaping @Sendable (URL, [WhisperModel]) -> ModelDirectoryScan = ModelDirectoryScanner.scan
     ) {
         guard let bundledModel = models.first(where: { $0.isBundled }) else {
@@ -71,6 +72,7 @@ final class ModelManager: ObservableObject {
         self.bundledModel = bundledModel
         self.models = models
         self.capabilities = capabilities
+        self.networkMonitor = networkMonitor
         if let customDir = modelsDirectory {
             self.modelsDirectory = customDir
         } else {
@@ -405,8 +407,11 @@ final class ModelManager: ObservableObject {
     /// The system-recommended model based on hardware and current language.
     /// Uses UserDefaults "language" setting to determine optimal model.
     private var recommendedModel: WhisperModel {
-        let language = UserDefaults.standard.string(forKey: "language") ?? "auto"
-        return capabilities.recommendedModel(forLanguage: language)
+        capabilities.recommendedModel(forLanguage: storedLanguage)
+    }
+
+    private var storedLanguage: String {
+        UserDefaults.standard.string(forKey: "language") ?? "auto"
     }
 
     var recommendedModelName: String {
@@ -434,7 +439,8 @@ final class ModelManager: ObservableObject {
         downloadedModels.contains { $0.name == modelName }
     }
     
-    /// Checks if an upgrade is needed and starts silent download if on Wi-Fi.
+    /// Selects the recommended model, downloading it silently first if needed and on Wi-Fi.
+    /// Call this after a language change too: the stored language decides which models fit.
     func checkAndUpgradeIfNeeded() async {
         await finishInitialModelScan()
 
@@ -458,6 +464,12 @@ final class ModelManager: ObservableObject {
         if recommendedIsDownloaded {
             applyRecommendedModel()
             return
+        }
+        
+        // Keep dictation working until the recommended model is installed.
+        if !currentModelSupportsLanguage(storedLanguage) {
+            logger.info("[AutoSelect] '\(self.selectedModelName)' doesn't support the language, using the bundled model")
+            selectedModelName = bundledModel.name
         }
         
         // Skip if not on Wi-Fi (respect user data plans)
@@ -497,47 +509,6 @@ final class ModelManager: ObservableObject {
     func resetToAutomatic() async {
         requestedModelName = nil
         isManualModelOverride = false
-        await checkAndUpgradeIfNeeded()
-    }
-    
-    // MARK: - Language-Aware Model Selection
-    
-    /// Handles a language change by ensuring an appropriate model is available.
-    ///
-    /// - Parameter languageCode: The new language code (e.g., "en", "es", "auto")
-    func handleLanguageChange(to languageCode: String) async {
-        await finishInitialModelScan()
-
-        guard let currentModel = currentModel else {
-            logger.debug("[LanguageChange] No current model, skipping")
-            return
-        }
-        
-        let isSupported = currentModel.supportsLanguage(languageCode)
-        
-        if isSupported {
-            logger.info("[LanguageChange] Current model '\(currentModel.name)' supports '\(languageCode)'")
-            
-            // Even if supported, check if we should upgrade to a better model
-            // (e.g., switching to English might benefit from .en model)
-            if !isManualModelOverride {
-                await checkAndUpgradeIfNeeded()
-            }
-            return
-        }
-        
-        logger.info("[LanguageChange] Current model '\(currentModel.name)' doesn't support '\(languageCode)'")
-        
-        if isManualModelOverride {
-            logger.info("[LanguageChange] Manual override active - user will see warning")
-            return
-        }
-        
-        // Auto mode: fall back to bundled multilingual model immediately
-        let bundledName = bundledModel.name
-        logger.info("[LanguageChange] Falling back to bundled model: \(bundledName)")
-        selectedModelName = bundledName
-        
         await checkAndUpgradeIfNeeded()
     }
 }
