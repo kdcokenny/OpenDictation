@@ -8,21 +8,17 @@ import os.log
 /// - Expand horizontally from the hardware notch during recording
 /// - Float above all windows without stealing focus
 /// - Appear on all Spaces and work with fullscreen apps
-/// - Handle Escape key via global monitor to cancel dictation
-///
-
 @MainActor
 final class NotchOverlayPanel {
     
     // MARK: - Constants
     
-    /// Duration to show success state before dismissing.
+    /// Duration to show success/clipboard state before dismissing.
     static let successDisplayDuration: TimeInterval = 0.4
     
-    /// Duration to show error state before dismissing.
     static let errorDisplayDuration: TimeInterval = 0.5
     
-    /// Duration to wait after shake before dismissing.
+    /// Time the empty state stays up, including the 0.4s shake.
     static let shakeCompleteDuration: TimeInterval = 0.6
     
     // MARK: - Properties
@@ -35,10 +31,8 @@ final class NotchOverlayPanel {
     private let screenFrame: CGRect
     private let notchSize: CGSize
     
-    /// Callback when dismiss animation completes.
     var onDismissCompleted: (() -> Void)?
     
-    /// Flag to prevent multiple dismiss calls.
     private var isDismissing = false
     
     /// Whether the panel can be shown as is.
@@ -57,7 +51,6 @@ final class NotchOverlayPanel {
             return false
         }
         
-        // Check window is positioned on a valid screen
         let windowOnScreen = NSScreen.screens.contains { screen in
             screen.frame.intersects(window.frame)
         }
@@ -71,7 +64,6 @@ final class NotchOverlayPanel {
     
     // MARK: - Initialization
     
-    /// Creates a notch overlay panel for the given screen.
     /// - Parameter screen: The screen with a hardware notch.
     init(screen: NSScreen) {
         self.screen = screen
@@ -94,7 +86,6 @@ final class NotchOverlayPanel {
         isDismissing = false
         viewModel.visualState = .recording
         
-        // Create window if needed
         let window = self.window ?? createWindow()
         
         // 1. Re-apply window config
@@ -124,12 +115,10 @@ final class NotchOverlayPanel {
             return
         }
         
-        // Log failure if still not visible after retry
         if !window.isVisible || !window.isOnActiveSpace {
              logger.error("Final visibility check failed - isVisible: \(window.isVisible), isOnSpace: \(window.isOnActiveSpace)")
         }
         
-        // Apply 100ms render delay before expanding
         DispatchQueue.main.asyncAfter(deadline: .now() + NotchWindow.renderDelay) { [weak self] in
             // A quick cancel can call hide() before this delay ends.
             guard let self, !self.isDismissing else { return }
@@ -137,7 +126,6 @@ final class NotchOverlayPanel {
         }
     }
     
-    /// Updates the visual state of the panel.
     func setVisualState(_ state: NotchVisualState) {
         viewModel.visualState = state
     }
@@ -148,13 +136,10 @@ final class NotchOverlayPanel {
         viewModel.audioLevel = level
     }
     
-    /// Sets the context profile for this dictation session.
-    /// - Parameter context: The captured context (code or prose).
     func setContext(_ context: ContextProfile) {
         viewModel.currentContext = context
     }
     
-    /// Hides the panel with collapse animation.
     func hide() {
         guard !isDismissing else { return }
         isDismissing = true
@@ -189,11 +174,9 @@ final class NotchOverlayPanel {
     
     // MARK: - Private Methods
     
-    /// Creates the NotchWindow and sets up the SwiftUI content.
     private func createWindow() -> NotchWindow {
         let notchWindow = NotchWindow(screen: screen)
         
-        // Create SwiftUI view (viewModel already configured with notchSize)
         let dictationView = NotchDictationView(viewModel: viewModel)
         
         let hosting = NSHostingView(rootView: dictationView)

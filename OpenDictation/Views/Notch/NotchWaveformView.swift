@@ -1,21 +1,11 @@
 import SwiftUI
 
 /// Compact 4-bar waveform visualization for the notch UI.
-///
-/// Features:
-/// - 4 vertical bars
-/// - Recording: Random bar heights, responsive to audio
-/// - Processing: Sequential ripple wave (Apple-style loading)
-/// - Error: Shake + flatline
-/// - Empty: Gentle flatline
-/// - Success: Quick fade
-/// - 60fps continuous animation using TimelineView
 struct NotchWaveformView: View {
     
     /// Current audio level (0.0 to 1.0) from RecordingService.
     var audioLevel: Float
     
-    /// Current waveform animation state.
     var state: NotchVisualState
     
     // MARK: - Constants
@@ -33,7 +23,6 @@ struct NotchWaveformView: View {
     /// Current interpolated bar scales (for recording mode).
     @State private var currentScales: [CGFloat] = [0.4, 0.5, 0.35, 0.45]
     
-    /// Last time we updated the target scales.
     @State private var lastTargetUpdate: TimeInterval = 0
     
     // MARK: - State for Error/Empty/Success animations
@@ -44,7 +33,6 @@ struct NotchWaveformView: View {
     /// Scale multiplier for flatline/fade animations.
     @State private var flatlineProgress: CGFloat = 1.0
     
-    /// Time when special animation started.
     @State private var animationStartTime: TimeInterval?
     
     // MARK: - Body
@@ -74,7 +62,6 @@ struct NotchWaveformView: View {
     // MARK: - State Change Handling
     
     private func handleStateChange(to newState: NotchVisualState) {
-        // Reset animation start time for special states
         if newState == .error || newState == .empty || newState == .success {
             animationStartTime = Date().timeIntervalSinceReferenceDate
             flatlineProgress = 1.0

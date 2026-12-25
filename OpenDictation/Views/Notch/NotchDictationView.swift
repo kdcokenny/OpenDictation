@@ -11,7 +11,7 @@ import SwiftUI
 /// ```
 /// ┌─────────────────────────────────────────────────────────────────────────┐
 /// │ [Mic Icon]      ████████ HARDWARE NOTCH ████████         [Waveform]     │
-/// │   16px                    ~180px                            16px        │
+/// │   14px                    ~180px                            14px        │
 /// │   +6px padding                                              +6px padding│
 /// └─────────────────────────────────────────────────────────────────────────┘
 ///     35px                                                        35px
@@ -35,10 +35,8 @@ struct NotchDictationView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            // Layer 0: Shape (always visible, explicit size)
             notchShape
             
-            // Layer 1: Content (only when expanded, overlays shape)
             notchContent
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -61,8 +59,6 @@ struct NotchDictationView: View {
 
     // MARK: - Layer 0: Notch Shape (Pure Chrome)
     
-    /// The black notch shape with ears. Has explicit frame based on expansion state.
-    /// Separate from content - just the visual chrome.
     private var notchShape: some View {
         Rectangle()
             .fill(Color.black)
@@ -80,13 +76,11 @@ struct NotchDictationView: View {
 
     // MARK: - Layer 1: Notch Content (Overlay)
     
-    /// Content that appears on top of the shape when expanded.
     /// Each content piece manages its own edge padding.
     @ViewBuilder
     private var notchContent: some View {
         if viewModel.isExpanded {
             HStack(spacing: 0) {
-                // Left content - manages its own edge padding
                 leftContent
                     .padding(.leading, 6)  // Clear left ear
                     .frame(
@@ -99,7 +93,6 @@ struct NotchDictationView: View {
                 Spacer()
                     .frame(width: viewModel.hardwareNotchSize.width)
                 
-                // Right content - manages its own edge padding
                 rightContent
                     .padding(.trailing, 6)  // Clear right ear
                     .frame(
@@ -127,7 +120,6 @@ struct NotchDictationView: View {
 
     // MARK: - Right Content (Waveform)
     
-    /// Waveform visualization.
     private var rightContent: some View {
         NotchWaveformView(
             audioLevel: viewModel.audioLevel,

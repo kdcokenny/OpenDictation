@@ -11,17 +11,11 @@ enum NotchVisualState: Equatable {
 }
 
 /// Observable state for the notch dictation panel.
-///
-/// Follows Apple's Dynamic Island pattern:
-/// - Shape and content are separate concerns
-/// - Hardware notch size is the raw value, no computed padding
-/// - Animations triggered via withAnimation blocks
 @MainActor
 final class NotchViewModel: ObservableObject {
     
     // MARK: - Published Properties
     
-    /// Current visual state of the dictation UI.
     @Published var visualState: NotchVisualState = .recording
     
     /// Whether the notch panel is expanded (visible).
@@ -30,7 +24,6 @@ final class NotchViewModel: ObservableObject {
     /// Current audio level (0.0 to 1.0) from RecordingService for waveform visualization.
     @Published var audioLevel: Float = 0
     
-    /// The context profile for this dictation session (captured at hotkey press).
     @Published var currentContext: ContextProfile = .prose
     
     // MARK: - Hardware Notch Size
@@ -41,7 +34,7 @@ final class NotchViewModel: ObservableObject {
     // MARK: - Constants (Boring Notch values)
     
     /// Expansion width on each side of the notch.
-    /// Based on content needs: 16px icon + 6px ear clearance + padding ≈ 35px
+    /// Fits 14pt content plus 6pt ear clearance and padding.
     static let expansionWidth: CGFloat = 35
     
     /// Width of the ear curve on each side, the same as the shape's top corner radius.
@@ -64,15 +57,12 @@ final class NotchViewModel: ObservableObject {
     
     // MARK: - Methods
     
-    /// Expands the notch panel with animation (Apple Dynamic Island pattern).
     func expand() {
-        // Shape expands with bouncy spring
         withAnimation(.spring(.bouncy(duration: 0.4, extraBounce: 0.1))) {
             self.isExpanded = true
         }
     }
     
-    /// Collapses the notch panel with animation (Apple pattern: fast dismissal).
     func collapse() {
         // Content and shape collapse together, slightly faster than expand
         withAnimation(.easeOut(duration: 0.3)) {

@@ -1,6 +1,5 @@
 import AppKit
 
-/// Extension to detect hardware notch on MacBook screens.
 /// Uses public APIs (safeAreaInsets, auxiliaryTopLeftArea/Right) per NotchDrop pattern.
 extension NSScreen {
 
@@ -22,7 +21,6 @@ extension NSScreen {
         return CGSize(width: notchWidth, height: notchHeight)
     }
 
-    /// Whether this screen has a hardware notch.
     var hasNotch: Bool {
         notchSize != .zero
     }
