@@ -1,18 +1,16 @@
 import AppKit
+import Carbon.HIToolbox
 import CoreGraphics
 import os.log
 
 /// Singleton service that monitors for Escape key presses globally using a CGEvent tap.
 ///
-/// This service lives for the entire app lifetime and is NOT tied to the
-/// NotchOverlayPanel lifecycle. This uses a low-level CGEvent tap which allows
-/// consuming events globally, preventing them from leaking to other applications.
+/// Kept separate from NotchOverlayPanel, which is destroyed and rebuilt on display changes.
+/// Consumes a handled Escape so other apps do not receive it.
 ///
 /// Pattern: CGEvent tap (ghostty, Rectangle, alt-tab-macos pattern)
 @MainActor
 final class EscapeKeyMonitor {
-    
-    // MARK: - Singleton
     
     static let shared = EscapeKeyMonitor()
     
@@ -21,9 +19,6 @@ final class EscapeKeyMonitor {
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private let logger = Logger.app(category: "EscapeKeyMonitor")
-    
-    /// Whether monitoring is active
-    private(set) var isMonitoring = false
     
     /// Callback when Escape key is pressed. Set by AppDelegate.
     var onEscapePressed: (() -> Void)?
@@ -40,7 +35,7 @@ final class EscapeKeyMonitor {
     /// Starts monitoring for Escape key presses using a CGEvent tap.
     /// Safe to call multiple times.
     func start() {
-        guard !isMonitoring else { return }
+        guard eventTap == nil else { return }
         
         let eventMask = CGEventMask(1 << CGEventType.keyDown.rawValue)
         
@@ -59,21 +54,21 @@ final class EscapeKeyMonitor {
             return
         }
         
-        eventTap = tap
-        runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        
-        if let source = runLoopSource {
-            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
+            logger.error("Failed to create a run loop source for the Escape key event tap")
+            CFMachPortInvalidate(tap)
+            return
         }
         
-        // Enable the tap
+        eventTap = tap
+        runLoopSource = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        
         CGEvent.tapEnable(tap: tap, enable: true)
         
-        isMonitoring = true
         logger.debug("Escape key monitoring started (CGEvent tap)")
     }
     
-    /// Stops monitoring for Escape key presses.
     func stop() {
         if let source = runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
@@ -83,7 +78,6 @@ final class EscapeKeyMonitor {
             CFMachPortInvalidate(tap)
             eventTap = nil
         }
-        isMonitoring = false
         logger.debug("Escape key monitoring stopped")
     }
     
@@ -104,42 +98,27 @@ final class EscapeKeyMonitor {
     
     /// C-style static callback required by CGEvent.tapCreate.
     private static let eventTapCallback: CGEventTapCallBack = { _, type, cgEvent, userInfo in
-        guard let userInfo = userInfo else {
-            return Unmanaged.passUnretained(cgEvent)
-        }
-        
         // Get our monitor instance back from the opaque pointer
-        let monitor = Unmanaged<EscapeKeyMonitor>.fromOpaque(userInfo).takeUnretainedValue()
+        let monitor = Unmanaged<EscapeKeyMonitor>.fromOpaque(userInfo!).takeUnretainedValue()
 
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            DispatchQueue.main.async {
-                guard let tap = monitor.eventTap else { return }
+            if let tap = monitor.eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
                 monitor.logger.warning("Escape key event tap was disabled and has been re-enabled")
             }
             return Unmanaged.passUnretained(cgEvent)
         }
         
-        // Only handle keyDown events
-        guard type == .keyDown else {
+        guard cgEvent.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Escape) else {
             return Unmanaged.passUnretained(cgEvent)
         }
         
-        // Check for Escape key (keyCode 53)
-        let keyCode = cgEvent.getIntegerValueField(.keyboardEventKeycode)
-        guard keyCode == 53 else {
-            return Unmanaged.passUnretained(cgEvent)
-        }
-        
-        // Check if we should handle this escape (delegated to AppDelegate)
         let modifiers = NSEvent.ModifierFlags(rawValue: UInt(cgEvent.flags.rawValue))
         guard monitor.shouldHandleEscape?(modifiers) == true else {
             return Unmanaged.passUnretained(cgEvent)
         }
         
-        monitor.logger.debug("Escape key pressed - consuming event")
-        
-        // Notify of the escape press - must be done on main thread for Swift concurrency safety
+        // Let this callback return before the cancel work runs. A slow tap gets disabled.
         DispatchQueue.main.async {
             monitor.onEscapePressed?()
         }

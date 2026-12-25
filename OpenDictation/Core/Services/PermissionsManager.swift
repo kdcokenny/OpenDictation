@@ -9,14 +9,9 @@ import os.log
 /// Uses DistributedNotificationCenter to detect permission changes in System Settings.
 ///
 /// Key design principles (following Loop, iTerm2, VoiceInk, CodeLooper patterns):
-/// - Check permissions silently (no prompt) on launch
-/// - Prompt only once per app build for accessibility
-/// - Defer microphone prompt until user actually tries to record
-/// - Listen for permission changes via notification instead of polling
-/// - Show alert with choice for denied permissions (don't auto-open Settings)
 /// - Reset stale TCC entries before requesting (Loop pattern for ad-hoc signed apps)
 @MainActor
-final class PermissionsManager: ObservableObject {
+final class PermissionsManager {
     
     // MARK: - Constants
     
@@ -24,12 +19,11 @@ final class PermissionsManager: ObservableObject {
         static let accessibilityPromptedVersion = "PermissionsManager_AccessibilityPromptedVersion"
     }
     
-    // MARK: - Published Properties
+    // MARK: - Permission Status
     
-    @Published private(set) var isAccessibilityGranted: Bool = false
-    @Published private(set) var isMicrophoneGranted: Bool = false
+    var isAccessibilityGranted: Bool { AXIsProcessTrusted() }
+    var isMicrophoneGranted: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
     
-    /// Publishes when accessibility permissions have been updated.
     let accessibilityDidUpdate = PassthroughSubject<Void, Never>()
     
     // MARK: - Private Properties
@@ -38,30 +32,12 @@ final class PermissionsManager: ObservableObject {
     private var accessibilityObserver: Task<Void, Never>?
     private var pollingTask: Task<Void, Never>?
     
-    // MARK: - Initialization
-    
-    init() {
-        refreshPermissionStatus()
-    }
-    
-    deinit {
-        accessibilityObserver?.cancel()
-        pollingTask?.cancel()
-    }
-    
     // MARK: - Public Methods
-    
-    /// Refreshes the current status of all permissions (no prompts).
-    func refreshPermissionStatus() {
-        isAccessibilityGranted = AXIsProcessTrusted()
-        isMicrophoneGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-    }
     
     /// Starts observing permission changes via DistributedNotificationCenter.
     ///
     /// This listens for the `com.apple.accessibility.api` notification which fires
     /// when ANY app's accessibility permission changes in System Settings.
-    /// Much more efficient than polling.
     func startObserving() {
         guard accessibilityObserver == nil else { return }
         
@@ -74,40 +50,19 @@ final class PermissionsManager: ObservableObject {
                 // (Pattern from Loop, Squirrel, MonitorControl)
                 try? await Task.sleep(for: .milliseconds(250))
                 
-                await MainActor.run {
-                    self?.refreshPermissionStatus()
-                    self?.accessibilityDidUpdate.send()
-                }
+                self?.accessibilityDidUpdate.send()
             }
         }
     }
     
     // MARK: - Launch-Time Permission Check
     
-    /// Checks accessibility permission on app launch with custom UI.
-    ///
-    /// This method follows the pattern from Touch Bar Simulator by Sindre Sorhus:
-    /// - Returns immediately if permission already granted
-    /// - Asks once per release build, then only watches for the permission
-    /// - Resets stale TCC entries (Loop pattern for ad-hoc signed apps)
-    /// - Opens System Settings to Accessibility pane
-    /// - Shows custom alert explaining what's needed
-    /// - Offers "Continue" or "Quit" buttons
-    /// - Relaunches app after user grants permission
-    ///
-    /// This prevents the escape key bug by ensuring accessibility is granted
-    /// before any event taps are created.
+    /// If Accessibility is missing, polls until access is granted. Once per release build it also
+    /// clears stale TCC entries (Loop pattern for ad-hoc signed apps), shows the system prompt and
+    /// opens System Settings. Does not block launch.
     func checkAccessibilityOnLaunch() {
-        // Use the raw string value to avoid Swift 6 concurrency issues with the global constant
-        // kAXTrustedCheckOptionPrompt's value is "AXTrustedCheckOptionPrompt"
-        let checkOptions = ["AXTrustedCheckOptionPrompt": false] as CFDictionary
-        if AXIsProcessTrustedWithOptions(checkOptions) {
-            // Already granted - update status and continue
-            isAccessibilityGranted = true
-            return
-        }
+        if isAccessibilityGranted { return }
         
-        // Start polling until permission is granted (Pattern from Rectangle)
         pollForAccessibilityPermission()
         
         #if !DEBUG
@@ -119,8 +74,6 @@ final class PermissionsManager: ObservableObject {
         }
         #endif
         
-        // Reset any stale TCC entries before requesting permission.
-        // This is critical for ad-hoc signed apps (like Open Dictation distributed via GitHub).
         // Pattern from Loop (github.com/MrKai77/Loop).
         logger.info("Accessibility not granted - resetting TCC to clear any stale entries")
         resetAccessibility()
@@ -129,19 +82,18 @@ final class PermissionsManager: ObservableObject {
         // This is what actually makes the app appear in the Accessibility list.
         // We let the system show its native prompt instead of showing our own custom dialog first,
         // which prevents "triple popup" fatigue (System Prompt + Our Dialog + System Settings).
+        //
+        // Use the raw string value to avoid Swift 6 concurrency issues with the global constant
+        // kAXTrustedCheckOptionPrompt's value is "AXTrustedCheckOptionPrompt"
         let promptOptions = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(promptOptions)
         
-        // Also open System Settings to Accessibility pane for convenience
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
         
         // Force our app to front so symbols appear on top
         NSApp.activate(ignoringOtherApps: true)
     }
     
-    /// Polls until accessibility permission is granted.
     private func pollForAccessibilityPermission() {
         pollingTask?.cancel()
         pollingTask = Task { [weak self] in
@@ -151,12 +103,9 @@ final class PermissionsManager: ObservableObject {
                 
                 guard let self = self else { return }
                 
-                if await MainActor.run(body: { AXIsProcessTrusted() }) {
-                    await MainActor.run {
-                        self.isAccessibilityGranted = true
-                        self.accessibilityDidUpdate.send()
-                        self.pollingTask = nil
-                    }
+                if self.isAccessibilityGranted {
+                    self.accessibilityDidUpdate.send()
+                    self.pollingTask = nil
                     return
                 }
             }
@@ -165,8 +114,6 @@ final class PermissionsManager: ObservableObject {
     
     // MARK: - Microphone Permission
     
-    /// Requests Microphone permission asynchronously.
-    ///
     /// Call this when the user actually tries to record, not on app launch.
     /// This follows Apple's guidance to request permissions in context.
     ///
@@ -176,22 +123,16 @@ final class PermissionsManager: ObservableObject {
         
         switch status {
         case .authorized:
-            isMicrophoneGranted = true
             completion(true)
             
         case .notDetermined:
-            // First time - show system prompt
-            // Use DispatchQueue.main.async (traditional GCD pattern) instead of Task { @MainActor in }
-            // for more reliable callback dispatch after permission grant
-            AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+            AVCaptureDevice.requestAccess(for: .audio) { granted in
                 DispatchQueue.main.async {
-                    self?.isMicrophoneGranted = granted
                     completion(granted)
                 }
             }
             
         case .denied, .restricted:
-            isMicrophoneGranted = false
             // End the session first. The alert blocks this call, and runs outside the main
             // queue's current job so the queue can still dismiss the panel behind it.
             completion(false)
@@ -200,15 +141,13 @@ final class PermissionsManager: ObservableObject {
             }
             
         @unknown default:
-            isMicrophoneGranted = false
             completion(false)
         }
     }
     
     // MARK: - Private Methods
     
-    /// Shows an alert when microphone permission is denied, with option to open Settings.
-    /// Pattern from CodeLooper - gives user choice instead of auto-opening Settings every time.
+    /// Asks first instead of opening System Settings on every denied request (CodeLooper pattern).
     private func showMicrophonePermissionDeniedAlert() {
         let alert = NSAlert()
         alert.messageText = "Microphone Access Required"
@@ -218,9 +157,7 @@ final class PermissionsManager: ObservableObject {
         alert.addButton(withTitle: "Cancel")
         
         if alert.runModal() == .alertFirstButtonReturn {
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
-                NSWorkspace.shared.open(url)
-            }
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
         }
     }
     
@@ -235,9 +172,12 @@ final class PermissionsManager: ObservableObject {
     /// Running `tccutil reset Accessibility <bundle-id>` clears all entries for this bundle ID,
     /// allowing the user to grant fresh permission that matches the current code signature.
     ///
-    /// Pattern from Loop (github.com/MrKai77/Loop) - the leading open-source window manager.
-    private nonisolated func resetAccessibility() {
-        guard let bundleID = Bundle.main.bundleIdentifier else { return }
+    /// Pattern from Loop (github.com/MrKai77/Loop).
+    private func resetAccessibility() {
+        guard let bundleID = Bundle.main.bundleIdentifier else {
+            logger.error("Missing bundle identifier")
+            return
+        }
         
         let tccutilPath = "/usr/bin/tccutil"
         let arguments = ["reset", "Accessibility", bundleID]
@@ -251,16 +191,13 @@ final class PermissionsManager: ObservableObject {
             try process.run()
             process.waitUntilExit()
             
-            // Log result (can't use logger from nonisolated context, use OSLog.app() directly)
-            let log = OSLog.app(category: "PermissionsManager")
             if process.terminationStatus == 0 {
-                os_log("Reset accessibility permissions for %{public}@", log: log, type: .info, bundleID)
+                logger.info("Reset accessibility permissions for \(bundleID, privacy: .public)")
             } else {
-                os_log("tccutil reset failed with status %d", log: log, type: .error, process.terminationStatus)
+                logger.error("tccutil reset failed with status \(process.terminationStatus, privacy: .public)")
             }
         } catch {
-            let log = OSLog.app(category: "PermissionsManager")
-            os_log("Failed to run tccutil: %{public}@", log: log, type: .error, error.localizedDescription)
+            logger.error("Failed to run tccutil: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

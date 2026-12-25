@@ -1,40 +1,29 @@
 import XCTest
-import Combine
 @testable import OpenDictation
 
 @MainActor
 final class DictationStateMachineTests: XCTestCase {
     
     private var sut: DictationStateMachine!
-    private var cancellables: Set<AnyCancellable>!
     
     override func setUp() {
         super.setUp()
         sut = DictationStateMachine()
-        cancellables = []
     }
     
     override func tearDown() {
         sut = nil
-        cancellables = nil
         super.tearDown()
-    }
-    
-    // MARK: - Initial State
-    
-    func testInitialStateIsIdle() {
-        XCTAssertEqual(sut.state, .idle)
     }
     
     // MARK: - Happy Path Transitions
     
-    func testIdleToRecordingFlow() {
+    func testIdleToRecordingFlow() throws {
         // Given
-        let showPanelExpectation = expectation(description: "onShowPanel called")
-        let startRecordingExpectation = expectation(description: "onStartRecording called")
-        
-        sut.onShowPanel = { _ in showPanelExpectation.fulfill() }
-        sut.onStartRecording = { _ in startRecordingExpectation.fulfill() }
+        var shownSessionIDs: [UUID] = []
+        var startedSessionIDs: [UUID] = []
+        sut.onShowPanel = { shownSessionIDs.append($0) }
+        sut.onStartRecording = { startedSessionIDs.append($0) }
         
         // When
         sut.send(.hotkeyPressed(context: .prose))
@@ -42,7 +31,9 @@ final class DictationStateMachineTests: XCTestCase {
         // Then
         XCTAssertEqual(sut.state, .recording)
         XCTAssertEqual(sut.currentContext, .prose)
-        waitForExpectations(timeout: 1)
+        let sessionID = try requireActiveSessionID()
+        XCTAssertEqual(shownSessionIDs, [sessionID])
+        XCTAssertEqual(startedSessionIDs, [sessionID])
     }
     
     func testRecordingToProcessingFlow() throws {
@@ -63,47 +54,41 @@ final class DictationStateMachineTests: XCTestCase {
         let sessionID = try requireActiveSessionID()
         sut.send(.transcriptionStarted(sessionID: sessionID))
         
-        let hidePanelExpectation = expectation(description: "onHidePanel called")
-        sut.onHidePanel = { hidePanelExpectation.fulfill() }
-        
-        // Mocking onInsertText to succeed
-        sut.onInsertText = { _ in .inserted }
+        var hideCount = 0
+        var insertedTexts: [String] = []
+        sut.onHidePanel = { hideCount += 1 }
+        sut.onInsertText = {
+            insertedTexts.append($0)
+            return .inserted
+        }
         
         // When
-        sut.send(.transcriptionCompleted(sessionID: sessionID, text: "Hello world"))
+        sut.send(.transcriptionCompleted(sessionID: sessionID, text: " Hello world\n"))
         
         // Then
         XCTAssertEqual(sut.state, .success)
-        waitForExpectations(timeout: 1)
-    }
-    
-    func testFastTranscriptionFlow() throws {
-        // Given
-        sut.send(.hotkeyPressed(context: .prose))
-        let sessionID = try requireActiveSessionID()
-        sut.onInsertText = { _ in .inserted }
-        
-        // When - Transcription finishes BEFORE .transcriptionStarted is even sent
-        sut.send(.transcriptionCompleted(sessionID: sessionID, text: "Hello fast"))
-        
-        // Then
-        XCTAssertEqual(sut.state, .success)
+        XCTAssertEqual(insertedTexts, ["Hello world"])
+        XCTAssertEqual(hideCount, 1)
     }
     
     // MARK: - Cancellation & ESC Flow
     
-    func testCancelDuringRecording() {
+    func testCancelDuringRecording() throws {
         // Given
         sut.send(.hotkeyPressed(context: .prose))
-        let cancelExpectation = expectation(description: "onCancel called")
-        sut.onCancel = { _ in cancelExpectation.fulfill() }
+        let sessionID = try requireActiveSessionID()
+        var cancelledSessionIDs: [UUID] = []
+        var hideCount = 0
+        sut.onCancel = { cancelledSessionIDs.append($0) }
+        sut.onHidePanel = { hideCount += 1 }
         
         // When
         sut.send(.escapePressed)
         
         // Then
         XCTAssertEqual(sut.state, .cancelled)
-        waitForExpectations(timeout: 1)
+        XCTAssertEqual(cancelledSessionIDs, [sessionID])
+        XCTAssertEqual(hideCount, 1)
     }
     
     func testCancelDuringProcessing() throws {
@@ -111,43 +96,43 @@ final class DictationStateMachineTests: XCTestCase {
         sut.send(.hotkeyPressed(context: .prose))
         let sessionID = try requireActiveSessionID()
         sut.send(.transcriptionStarted(sessionID: sessionID))
-        let cancelExpectation = expectation(description: "onCancel called")
-        sut.onCancel = { _ in cancelExpectation.fulfill() }
+        var cancelledSessionIDs: [UUID] = []
+        var hideCount = 0
+        sut.onCancel = { cancelledSessionIDs.append($0) }
+        sut.onHidePanel = { hideCount += 1 }
         
         // When
         sut.send(.escapePressed)
         
         // Then
         XCTAssertEqual(sut.state, .cancelled)
-        waitForExpectations(timeout: 1)
+        XCTAssertEqual(cancelledSessionIDs, [sessionID])
+        XCTAssertEqual(hideCount, 1)
     }
     
     // MARK: - Terminal to Idle
     
     func testTerminalStatesReturnToIdleAfterDismiss() throws {
-        for terminalState in ["success", "error", "cancelled"] {
-            sut = DictationStateMachine()
-            sut.send(.hotkeyPressed(context: .prose))
-            let sessionID = try requireActiveSessionID()
-            sut.onInsertText = { _ in .inserted }
+        let cases: [(state: DictationState, delivery: TextDeliveryResult, event: (UUID) -> DictationEvent)] = [
+            (.success, .inserted, { .transcriptionCompleted(sessionID: $0, text: "test") }),
+            (.copiedToClipboard, .copiedOnly, { .transcriptionCompleted(sessionID: $0, text: "test") }),
+            (.error(message: "error"), .inserted, { .transcriptionFailed(sessionID: $0, error: "error") }),
+            (.empty, .inserted, { .transcriptionCompleted(sessionID: $0, text: " ") }),
+            (.cancelled, .inserted, { _ in .escapePressed })
+        ]
 
-            switch terminalState {
-            case "success":
-                sut.send(.transcriptionCompleted(sessionID: sessionID, text: "test"))
-            case "error":
-                sut.send(.transcriptionFailed(sessionID: sessionID, error: "error"))
-            default:
-                sut.send(.escapePressed)
-            }
-            
-            // Verify it's in a terminal state
-            XCTAssertNotEqual(sut.state, .idle)
+        for (state, delivery, event) in cases {
+            sut = DictationStateMachine()
+            sut.onInsertText = { _ in delivery }
+            sut.send(.hotkeyPressed(context: .prose))
+            sut.send(event(try requireActiveSessionID()))
+            XCTAssertEqual(sut.state, state)
             
             // When
             sut.send(.dismissCompleted)
             
             // Then
-            XCTAssertEqual(sut.state, .idle, "Failed to return to idle from \(terminalState)")
+            XCTAssertEqual(sut.state, .idle, "Failed to return to idle from \(state)")
             XCTAssertNil(sut.activeSessionID)
         }
     }
@@ -172,12 +157,31 @@ final class DictationStateMachineTests: XCTestCase {
         // Given
         sut.send(.hotkeyPressed(context: .prose))
         let sessionID = try requireActiveSessionID()
+        var hideCount = 0
+        sut.onHidePanel = { hideCount += 1 }
         
         // When
         sut.send(.transcriptionFailed(sessionID: sessionID, error: "Network error"))
         
         // Then
         XCTAssertEqual(sut.state, .error(message: "Network error"))
+        XCTAssertEqual(hideCount, 1)
+    }
+
+    func testTranscriptionFailureDuringProcessing() throws {
+        // Given
+        sut.send(.hotkeyPressed(context: .prose))
+        let sessionID = try requireActiveSessionID()
+        sut.send(.transcriptionStarted(sessionID: sessionID))
+        var hideCount = 0
+        sut.onHidePanel = { hideCount += 1 }
+        
+        // When
+        sut.send(.transcriptionFailed(sessionID: sessionID, error: "Network error"))
+        
+        // Then
+        XCTAssertEqual(sut.state, .error(message: "Network error"))
+        XCTAssertEqual(hideCount, 1)
     }
     
     func testEmptyTranscription() throws {
@@ -224,8 +228,8 @@ final class DictationStateMachineTests: XCTestCase {
         var stoppedSessionIDs: [UUID] = []
         sut.onStopRecording = { stoppedSessionIDs.append($0) }
 
-        sut.send(.stopRecording(context: .code))
-        sut.send(.stopRecording(context: .prose))
+        sut.send(.hotkeyPressed(context: .code))
+        sut.send(.hotkeyPressed(context: .prose))
 
         XCTAssertEqual(stoppedSessionIDs, [sessionID])
         XCTAssertEqual(sut.currentContext, .code)
@@ -252,17 +256,6 @@ final class DictationStateMachineTests: XCTestCase {
         XCTAssertEqual(sut.state, .recording)
         XCTAssertEqual(sut.activeSessionID, newSessionID)
         XCTAssertNil(insertedText)
-    }
-
-    func testCancellationRequestsPanelDismissal() {
-        sut.send(.hotkeyPressed(context: .prose))
-        var hideCount = 0
-        sut.onHidePanel = { hideCount += 1 }
-
-        sut.send(.escapePressed)
-
-        XCTAssertEqual(sut.state, .cancelled)
-        XCTAssertEqual(hideCount, 1)
     }
 
     private func requireActiveSessionID() throws -> UUID {
