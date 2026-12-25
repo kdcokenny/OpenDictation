@@ -1,1 +1,4 @@
 // Shared build settings for all configurations
+
+// `make release` overrides this with the version it builds.
+MARKETING_VERSION = 0.0.0-dev

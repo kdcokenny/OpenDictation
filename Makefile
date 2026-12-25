@@ -23,10 +23,10 @@ DIST_DIR ?= dist
 APP_PATH := $(BUILD_DIR)/Build/Products/Release/OpenDictation.app
 TEST_RESULTS := $(BUILD_DIR)/TestResults.xcresult
 RELEASE_VERSION ?= 0.0.0-dev
-BUILD_NUMBER ?= 0
+BUILD_NUMBER ?= 1000
 XCODEBUILD_FLAGS ?=
 
-.PHONY: all build check ci clean clean-all dev dmg generate help lint lint-fix lsp models release reset run run-release setup test verify-release whisper
+.PHONY: all build check ci clean clean-all dev dmg generate help lint lint-fix lsp models release run run-release setup test verify-release whisper
 
 all: build
 
@@ -40,8 +40,10 @@ check:
 	@command -v xcodebuild >/dev/null || { echo "Xcode is required" >&2; exit 1; }
 	@command -v xcodegen >/dev/null || { echo "xcodegen is required. Install it with: brew install xcodegen" >&2; exit 1; }
 
+# macOS ships make 3.81, which ignores .SHELLFLAGS. Without this set, a failed download would be installed.
 whisper:
-	@expected_stamp='$(WHISPER_VERSION):$(WHISPER_XCFRAMEWORK_SHA256)'; \
+	@set -euo pipefail; \
+	expected_stamp='$(WHISPER_VERSION):$(WHISPER_XCFRAMEWORK_SHA256)'; \
 	actual_stamp="$$(cat '$(WHISPER_STAMP)' 2>/dev/null || true)"; \
 	if [[ -d '$(WHISPER_FRAMEWORK)' && "$$actual_stamp" == "$$expected_stamp" ]]; then \
 		echo "Verified whisper.cpp $(WHISPER_VERSION) XCFramework"; \
@@ -171,11 +173,6 @@ clean:
 
 clean-all: clean
 	@rm -rf -- '$(DEPS_DIR)'
-
-reset:
-	@pkill -x OpenDictation 2>/dev/null || true
-	@defaults delete com.opendictation 2>/dev/null || true
-	@rm -rf -- "$$HOME/Library/Application Support/com.opendictation/Models"
 
 help:
 	@echo 'OpenDictation build targets'
