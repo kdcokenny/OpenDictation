@@ -21,7 +21,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>Open Dictation needs Accessibility access to paste dictated text into the active app.</string>
+	<string>Open Dictation needs Accessibility access to paste dictated text into the active app and to cancel a dictation with the Escape key.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Open Dictation needs accessibility access to detect the text cursor position and insert transcribed text.</string>
 	<key>NSMicrophoneUsageDescription</key>

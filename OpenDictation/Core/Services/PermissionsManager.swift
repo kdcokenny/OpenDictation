@@ -10,7 +10,7 @@ import os.log
 ///
 /// Key design principles (following Loop, iTerm2, VoiceInk, CodeLooper patterns):
 /// - Check permissions silently (no prompt) on launch
-/// - Prompt only once per app version for accessibility
+/// - Prompt only once per app build for accessibility
 /// - Defer microphone prompt until user actually tries to record
 /// - Listen for permission changes via notification instead of polling
 /// - Show alert with choice for denied permissions (don't auto-open Settings)
@@ -88,6 +88,7 @@ final class PermissionsManager: ObservableObject {
     ///
     /// This method follows the pattern from Touch Bar Simulator by Sindre Sorhus:
     /// - Returns immediately if permission already granted
+    /// - Asks once per release build, then only watches for the permission
     /// - Resets stale TCC entries (Loop pattern for ad-hoc signed apps)
     /// - Opens System Settings to Accessibility pane
     /// - Shows custom alert explaining what's needed
@@ -105,6 +106,18 @@ final class PermissionsManager: ObservableObject {
             isAccessibilityGranted = true
             return
         }
+        
+        // Start polling until permission is granted (Pattern from Rectangle)
+        pollForAccessibilityPermission()
+        
+        #if !DEBUG
+        // Dictation works without Accessibility, so ask once per build and respect a refusal.
+        // Debug rebuilds change the signature but not the build number, so they always ask.
+        if let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+            guard UserDefaults.standard.string(forKey: Keys.accessibilityPromptedVersion) != build else { return }
+            UserDefaults.standard.set(build, forKey: Keys.accessibilityPromptedVersion)
+        }
+        #endif
         
         // Reset any stale TCC entries before requesting permission.
         // This is critical for ad-hoc signed apps (like Open Dictation distributed via GitHub).
@@ -126,9 +139,6 @@ final class PermissionsManager: ObservableObject {
         
         // Force our app to front so symbols appear on top
         NSApp.activate(ignoringOtherApps: true)
-        
-        // Start polling until permission is granted (Pattern from Rectangle)
-        pollForAccessibilityPermission()
     }
     
     /// Polls until accessibility permission is granted.
@@ -150,59 +160,6 @@ final class PermissionsManager: ObservableObject {
                     return
                 }
             }
-        }
-    }
-    
-    // MARK: - Accessibility Permission
-    
-    /// Requests Accessibility permission if not already prompted this app version.
-    ///
-    /// Pattern from iTerm2: Only show the system prompt once per app version.
-    /// If already prompted this version, opens System Settings directly instead.
-    /// Also resets stale TCC entries (Loop pattern for ad-hoc signed apps).
-    ///
-    /// - Returns: `true` if permission is granted, `false` if denied or pending.
-    @discardableResult
-    func requestAccessibilityIfNeeded() -> Bool {
-        // Already granted - no action needed
-        if isAccessibilityGranted {
-            return true
-        }
-        
-        // Reset any stale TCC entries before requesting permission.
-        // Pattern from Loop - ensures the permission request will work even after app updates.
-        logger.info("Accessibility not granted - resetting TCC before request")
-        resetAccessibility()
-        
-        // Check if we've already prompted this version
-        let currentVersion = Bundle.main.infoDictionary?["CFBundleVersion"] as? String
-        let promptedVersion = UserDefaults.standard.string(forKey: Keys.accessibilityPromptedVersion)
-        
-        if currentVersion == promptedVersion {
-            // Already prompted this version - open System Settings directly (no spam)
-            openAccessibilitySettings()
-            return false
-        }
-        
-        // First prompt for this version - show system dialog
-        if let currentVersion = currentVersion {
-            UserDefaults.standard.set(currentVersion, forKey: Keys.accessibilityPromptedVersion)
-        }
-        
-        // Use the raw string value to avoid Swift 6 concurrency issues with the global constant
-        // kAXTrustedCheckOptionPrompt's value is "AXTrustedCheckOptionPrompt"
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        let result = AXIsProcessTrustedWithOptions(options)
-        
-        // Update status after prompt
-        isAccessibilityGranted = result
-        return result
-    }
-    
-    /// Opens System Settings > Privacy & Security > Accessibility directly.
-    func openAccessibilitySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
         }
     }
     

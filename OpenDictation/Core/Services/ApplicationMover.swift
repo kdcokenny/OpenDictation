@@ -101,9 +101,9 @@ final class ApplicationMover {
         
         do {
             try process.run()
-            process.waitUntilExit()
-            
+            // Read before waiting. hdiutil can't exit while its output fills the pipe.
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
             guard let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
                   let images = plist["images"] as? [[String: Any]] else {
                 return false
@@ -138,8 +138,8 @@ final class ApplicationMover {
             (home + "/Downloads/", "Downloads"),
             (home + "/Desktop/", "Desktop"),
             (home + "/Documents/", "Documents"),
-            ("/private/var/folders/", "temporary folder"),
-            ("/tmp/", "temporary folder")
+            ("/private/var/folders/", "temporary"),
+            ("/tmp/", "temporary")
         ]
         
         for (path, name) in tempLocations where bundlePath.hasPrefix(path) {
@@ -198,28 +198,18 @@ final class ApplicationMover {
             let replaceAlert = NSAlert()
             replaceAlert.alertStyle = .warning
             replaceAlert.messageText = "Replace Existing App?"
-            replaceAlert.informativeText = "An older version of Open Dictation exists in Applications. Would you like to replace it?"
+            replaceAlert.informativeText = "Open Dictation is already in Applications. Replace it with this copy?"
             replaceAlert.addButton(withTitle: "Replace")
             replaceAlert.addButton(withTitle: "Cancel")
             
             if replaceAlert.runModal() != .alertFirstButtonReturn {
                 return false
             }
-            
-            // Remove existing app
-            do {
-                try fileManager.removeItem(atPath: destinationPath)
-            } catch {
-                logger.error("Failed to remove existing app: \(error.localizedDescription)")
-                showError("Could not replace the existing app. You may need to remove it manually.")
-                return false
-            }
         }
         
-        // Copy to Applications
         do {
-            try fileManager.copyItem(atPath: sourcePath, toPath: destinationPath)
-            logger.info("Successfully moved app to \(destinationPath)")
+            try installAppBundle(from: URL(fileURLWithPath: sourcePath), to: URL(fileURLWithPath: destinationPath))
+            logger.info("Copied app to \(destinationPath)")
         } catch {
             logger.error("Failed to copy app: \(error.localizedDescription)")
             showError("Could not move the app to Applications. Please try dragging it manually.")
@@ -231,6 +221,26 @@ final class ApplicationMover {
         return true
     }
     
+    /// Finishes the copy before touching the destination, so a failed copy leaves an installed app intact.
+    static func installAppBundle(from source: URL, to destination: URL) throws {
+        let fileManager = FileManager.default
+        let stagingDirectory = try fileManager.url(
+            for: .itemReplacementDirectory,
+            in: .userDomainMask,
+            appropriateFor: destination.deletingLastPathComponent(),
+            create: true
+        )
+        defer { try? fileManager.removeItem(at: stagingDirectory) }
+
+        let staged = stagingDirectory.appendingPathComponent(destination.lastPathComponent)
+        try fileManager.copyItem(at: source, to: staged)
+        if fileManager.fileExists(atPath: destination.path) {
+            _ = try fileManager.replaceItemAt(destination, withItemAt: staged, options: .usingNewMetadataOnly)
+        } else {
+            try fileManager.moveItem(at: staged, to: destination)
+        }
+    }
+
     /// Checks if an app at the given path is currently running.
     private static func isAppRunningAtPath(_ path: String) -> Bool {
         let runningApps = NSWorkspace.shared.runningApplications
@@ -243,8 +253,8 @@ final class ApplicationMover {
     private static func offerRelaunch(newPath: String) {
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "App Moved Successfully"
-        alert.informativeText = "Open Dictation has been moved to Applications. Would you like to relaunch it from there?"
+        alert.messageText = "App Copied Successfully"
+        alert.informativeText = "Open Dictation has been copied to Applications. You can delete the original copy. Would you like to relaunch it from Applications?"
         alert.addButton(withTitle: "Relaunch")
         alert.addButton(withTitle: "Quit")
         
