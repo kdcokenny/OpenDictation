@@ -568,7 +568,7 @@ final class ModelManager: ObservableObject {
             // Even if supported, check if we should upgrade to a better model
             // (e.g., switching to English might benefit from .en model)
             if !isManualModelOverride {
-                await checkForLanguageOptimizedUpgrade(languageCode)
+                await checkAndUpgradeIfNeeded()
             }
             return
         }
@@ -587,59 +587,7 @@ final class ModelManager: ObservableObject {
         logger.info("[LanguageChange] Falling back to bundled model: \(bundledName)")
         selectedModelName = bundledName
         
-        // Then download optimal model in background
-        await downloadOptimalModelForLanguage(languageCode)
-    }
-    
-    /// Downloads the optimal model for a language in background (if on WiFi).
-    /// Called after falling back to bundled model.
-    private func downloadOptimalModelForLanguage(_ languageCode: String) async {
-        // Skip if manual override
-        guard !isManualModelOverride else { return }
-        
-        // Get recommended model for this language
-        let recommended = capabilities.recommendedModel(forLanguage: languageCode)
-        
-        // Skip if already downloaded
-        guard !isModelDownloaded(recommended.name) else {
-            logger.info("[LanguageChange] Optimal model '\(recommended.name)' already downloaded, switching")
-            selectedModelName = recommended.name
-            return
-        }
-        
-        // Skip if not on Wi-Fi
-        guard isOnWiFi else {
-            logger.info("[LanguageChange] Not on Wi-Fi, skipping background download")
-            return
-        }
-        
-        // Download in background
-        logger.info("[LanguageChange] Starting background download of '\(recommended.name)'")
-        await downloadModelSilently(recommended)
-    }
-    
-    /// Checks if we should upgrade to a language-optimized model.
-    /// E.g., switching to English might benefit from .en model.
-    private func checkForLanguageOptimizedUpgrade(_ languageCode: String) async {
-        let recommended = capabilities.recommendedModel(forLanguage: languageCode)
-        
-        // If we're already using the recommended model, nothing to do
-        if selectedModelName == recommended.name {
-            return
-        }
-        
-        // If recommended is downloaded, switch to it
-        if isModelDownloaded(recommended.name) {
-            logger.info("[LanguageChange] Switching to better model for '\(languageCode)': \(recommended.name)")
-            selectedModelName = recommended.name
-            return
-        }
-        
-        // If on WiFi, download the better model
-        if isOnWiFi {
-            logger.info("[LanguageChange] Downloading better model for '\(languageCode)': \(recommended.name)")
-            await downloadModelSilently(recommended)
-        }
+        await checkAndUpgradeIfNeeded()
     }
 }
 

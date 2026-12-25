@@ -168,6 +168,16 @@ final class ModelManagerTests: XCTestCase {
         XCTAssertEqual(manager.selectedModelName, "ggml-base")
     }
 
+    func testSwitchingToEnglishSelectsAnInstalledEnglishModel() async {
+        let manager = managerWithInstalledModels(["ggml-base.en", "ggml-base"], selected: "ggml-base")
+        UserDefaults.standard.set("en", forKey: "language")
+
+        await manager.handleLanguageChange(to: "en")
+
+        XCTAssertEqual(manager.selectedModelName, "ggml-base.en")
+        XCTAssertFalse(manager.isManualModelOverride)
+    }
+
     func testFinishedRequestSelectsTheModel() async throws {
         let manager = managerWithInstalledModels(["ggml-tiny", "ggml-base"], selected: "ggml-tiny")
 
