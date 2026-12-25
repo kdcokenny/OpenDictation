@@ -6,13 +6,6 @@ enum ParakeetModelVersion: String, CaseIterable, Hashable, Sendable {
     case v2
     case v3
 
-    var displayName: String {
-        switch self {
-        case .v2: return "Parakeet TDT v2 (English)"
-        case .v3: return "Parakeet TDT v3 (25 languages)"
-        }
-    }
-
     var fluidAudioVersion: AsrModelVersion {
         switch self {
         case .v2: return .v2
@@ -28,12 +21,12 @@ enum ParakeetError: LocalizedError, Sendable {
 
     var errorDescription: String? {
         switch self {
-        case .modelNotDownloaded(let version):
-            return "\(version.displayName) is not downloaded. Download it in Settings before using it."
+        case .modelNotDownloaded:
+            return "The Parakeet model is not downloaded. Download it in Settings before using it."
         case .modelOperationInProgress:
             return "Another Parakeet model operation is still running."
-        case .unsupportedLanguage(let language, let version):
-            return "Language '\(language)' is not supported by \(version.displayName)."
+        case .unsupportedLanguage(let language, _):
+            return "Language '\(language)' is not supported by this Parakeet model."
         }
     }
 }
