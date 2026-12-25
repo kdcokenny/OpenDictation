@@ -207,7 +207,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         
         permissionsManager.accessibilityDidUpdate
-            .receive(on: DispatchQueue.main)
             .sink { [weak self, weak monitor] in
                 guard let self, let monitor else { return }
 
@@ -251,7 +250,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func setupStateMachine() {
         // Wire up audio level for real-time waveform visualization
         recordingService.$audioLevel
-            .receive(on: DispatchQueue.main)
             .sink { [weak self] level in
                 self?.notchPanel?.setAudioLevel(level)
             }
