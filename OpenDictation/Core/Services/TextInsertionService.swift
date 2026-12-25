@@ -27,7 +27,7 @@ enum TextDeliveryResult: Equatable {
 final class TextInsertionService {
     
     private let logger = Logger.app(category: "TextInsertionService")
-    private let accessibilityChecker: AccessibilityChecker
+    private let isAccessibilityGranted: () -> Bool
     private let pasteSimulator: (() -> Bool)?
     private let clipboardRestoreDelay: Duration
     
@@ -44,11 +44,11 @@ final class TextInsertionService {
     // MARK: - Lifecycle
     
     init(
-        accessibilityChecker: AccessibilityChecker = SystemAccessibilityChecker(),
+        isAccessibilityGranted: @escaping () -> Bool = { AXIsProcessTrusted() },
         pasteSimulator: (() -> Bool)? = nil,
         clipboardRestoreDelay: Duration = .seconds(2)
     ) {
-        self.accessibilityChecker = accessibilityChecker
+        self.isAccessibilityGranted = isAccessibilityGranted
         self.pasteSimulator = pasteSimulator
         self.clipboardRestoreDelay = clipboardRestoreDelay
     }
@@ -65,7 +65,7 @@ final class TextInsertionService {
 
         let pasteboard = NSPasteboard.general
         
-        let canPaste = accessibilityChecker.isAccessibilityGranted
+        let canPaste = isAccessibilityGranted()
         let snapshot = PasteboardSnapshot(of: pasteboard)
         let insertedChangeCount: Int
 

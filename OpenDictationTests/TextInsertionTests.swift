@@ -14,7 +14,7 @@ final class TextInsertionTests: XCTestCase {
         try await super.setUp()
         pasteboardSnapshot = savePasteboardContents(pasteboard)
         sut = TextInsertionService(
-            accessibilityChecker: MockAccessibilityChecker(isGranted: true),
+            isAccessibilityGranted: { true },
             pasteSimulator: { true }
         )
         pasteboard.clearContents()
@@ -38,7 +38,7 @@ final class TextInsertionTests: XCTestCase {
         let newText = "New Snippet"
         
         // When
-        // With MockAccessibilityChecker(isGranted: true), the service simulates Cmd+V
+        // With accessibility granted, the service simulates Cmd+V
         // and preserves the original clipboard via pendingRestore for later restoration.
         _ = sut.insertText(newText)
         
@@ -76,7 +76,7 @@ final class TextInsertionTests: XCTestCase {
         pasteboard.declareTypes([.string], owner: nil)
         pasteboard.setString("Original Content", forType: .string)
         let automaticRestoreSut = TextInsertionService(
-            accessibilityChecker: MockAccessibilityChecker(isGranted: true),
+            isAccessibilityGranted: { true },
             pasteSimulator: { true },
             clipboardRestoreDelay: .milliseconds(10)
         )
@@ -96,7 +96,7 @@ final class TextInsertionTests: XCTestCase {
     
     func testFallbackToClipboardOnlyWhenNoAccessibility() {
         // Given
-        let fallbackSut = TextInsertionService(accessibilityChecker: MockAccessibilityChecker(isGranted: false))
+        let fallbackSut = TextInsertionService(isAccessibilityGranted: { false })
         let newText = "Fallback Text"
         
         // When
@@ -110,7 +110,7 @@ final class TextInsertionTests: XCTestCase {
     func testReportsFailureWhenPasteSimulationFails() {
         // Given
         let failingSut = TextInsertionService(
-            accessibilityChecker: MockAccessibilityChecker(isGranted: true),
+            isAccessibilityGranted: { true },
             pasteSimulator: { false }
         )
         pasteboard.clearContents()
@@ -166,7 +166,7 @@ final class TextInsertionTests: XCTestCase {
         pasteboard.clearContents()
         pasteboard.setString("Original Content", forType: .string)
         let service = TextInsertionService(
-            accessibilityChecker: MockAccessibilityChecker(isGranted: true),
+            isAccessibilityGranted: { true },
             pasteSimulator: {
                 pasteboard.clearContents()
                 pasteboard.setString("Dictated Text", forType: .string)
@@ -185,7 +185,7 @@ final class TextInsertionTests: XCTestCase {
         pasteboard.clearContents()
         pasteboard.setString("Original Content", forType: .string)
         let service = TextInsertionService(
-            accessibilityChecker: MockAccessibilityChecker(isGranted: true),
+            isAccessibilityGranted: { true },
             pasteSimulator: {
                 pasteboard.clearContents()
                 pasteboard.setString("User Copied", forType: .string)
