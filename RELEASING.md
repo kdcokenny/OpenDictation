@@ -6,7 +6,7 @@ Pushing a `v<version>` tag starts `.github/workflows/release.yml`. The workflow 
 
 ## Required Sparkle secret
 
-The repository already contains the Sparkle public key in `OpenDictation/App/Info.plist`. Store its matching private key as the `SPARKLE_PRIVATE_KEY` GitHub Actions secret. The secret must not begin with a space or an empty line, because the workflow reads only its first line. The tag workflow stops before building if this secret is absent. A published update without a Sparkle signature would be unusable and must not enter the appcast.
+The repository already contains the Sparkle public key in `OpenDictation/App/Info.plist`. Store its matching private key as the `SPARKLE_PRIVATE_KEY` GitHub Actions secret. The secret must not begin with a space or an empty line, or signing fails. The tag workflow stops before building if this secret is absent. A published update without a Sparkle signature would be unusable and must not enter the appcast.
 
 Generate a new key pair only when deliberately rotating the update key:
 
