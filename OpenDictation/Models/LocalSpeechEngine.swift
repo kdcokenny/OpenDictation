@@ -1,5 +1,3 @@
-import Foundation
-
 /// An explicit choice of runtime and model family. Existing installations keep Whisper.
 enum LocalSpeechEngine: String, CaseIterable, Sendable {
     case whisper

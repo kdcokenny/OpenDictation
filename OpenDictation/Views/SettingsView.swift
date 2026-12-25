@@ -507,7 +507,7 @@ struct AdvancedModelSettingsView: View {
             }
         } message: {
             if let model = modelToDownload {
-                Text("Download \(model.displayName)? This requires \(model.size) of storage.")
+                Text("Download \(model.name)? This requires \(model.size) of storage.")
             }
         }
     }

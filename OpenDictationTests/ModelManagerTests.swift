@@ -13,15 +13,12 @@ final class ModelManagerTests: XCTestCase {
 
     private var bundledModel: WhisperModel {
         WhisperModel(
-            id: UUID(),
             name: "test-whisper",
-            displayName: "Test Whisper",
             size: "11 bytes",
             downloadURL: "https://example.com/test-whisper.bin",
             expectedByteCount: 11,
             sha256: "fe8d07f0cc8f22537e1bad3404430bec54ad778abbe9a7f15eec0e2b932e5a58",
             isMultilingual: true,
-            description: "Test model",
             isBundled: true
         )
     }
@@ -251,14 +248,28 @@ final class ModelManagerTests: XCTestCase {
 
         XCTAssertFalse(englishOnly.isMultilingual)
         XCTAssertTrue(englishOnly.supportsLanguage("auto"))
+        XCTAssertTrue(englishOnly.supportsLanguage("en"))
         XCTAssertFalse(englishOnly.supportsLanguage("es"))
+    }
+
+    func testRecommendedModelExistsForEveryTierAndLanguage() {
+        func name(_ tier: PredefinedModels.ModelTier, _ language: String) -> String {
+            PredefinedModels.recommendedModel(forLanguage: language, tier: tier).name
+        }
+
+        XCTAssertEqual(name(.tiny, "en"), "ggml-tiny.en")
+        XCTAssertEqual(name(.tiny, "auto"), "ggml-tiny")
+        XCTAssertEqual(name(.base, "en"), "ggml-base.en")
+        XCTAssertEqual(name(.base, "auto"), "ggml-base")
+        XCTAssertEqual(name(.large, "en"), "ggml-large-v3-turbo-q5_0")
+        XCTAssertEqual(name(.large, "auto"), "ggml-large-v3-turbo-q5_0")
     }
 
     private var undownloadableModel: WhisperModel {
         WhisperModel(
-            id: UUID(), name: "undownloadable", displayName: "Undownloadable", size: "1 byte",
+            name: "undownloadable", size: "1 byte",
             downloadURL: "http://example.com/not-https.bin", expectedByteCount: 1, sha256: "",
-            isMultilingual: true, description: "Test model"
+            isMultilingual: true
         )
     }
 
@@ -336,19 +347,8 @@ final class ModelManagerTests: XCTestCase {
     func testValidatorRejectsWrongChecksum() throws {
         let path = tempDirectory.appendingPathComponent(bundledModel.filename)
         try Data("bad content".utf8).write(to: path)
-        let sameSizeWrongHash = WhisperModel(
-            id: UUID(),
-            name: "wrong-hash",
-            displayName: "Wrong hash",
-            size: "11 bytes",
-            downloadURL: "https://example.com/wrong-hash.bin",
-            expectedByteCount: 11,
-            sha256: String(repeating: "0", count: 64),
-            isMultilingual: true,
-            description: "Test model"
-        )
 
-        XCTAssertThrowsError(try ModelFileValidator.validate(fileAt: path, for: sameSizeWrongHash)) { error in
+        XCTAssertThrowsError(try ModelFileValidator.validate(fileAt: path, for: bundledModel)) { error in
             guard case ModelValidationError.checksumMismatch = error else {
                 return XCTFail("Expected checksumMismatch, got \(error)")
             }

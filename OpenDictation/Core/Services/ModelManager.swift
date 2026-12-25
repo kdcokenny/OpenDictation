@@ -61,12 +61,7 @@ final class ModelManager: ObservableObject {
     private var didFinishInitialModelScan = false
     private var modelStateGeneration = 0
 
-    private var bundledModel: WhisperModel {
-        guard let model = models.first(where: { $0.isBundled }) else {
-            preconditionFailure("ModelManager requires one bundled model definition.")
-        }
-        return model
-    }
+    private let bundledModel: WhisperModel
     
     /// Network path monitor for Wi-Fi detection (used for synchronous currentPath access)
     private let networkMonitor = NWPathMonitor()
@@ -81,6 +76,10 @@ final class ModelManager: ObservableObject {
             ModelDirectoryScanner.scan(directory: directory, models: models)
         }
     ) {
+        guard let bundledModel = models.first(where: { $0.isBundled }) else {
+            preconditionFailure("ModelManager requires one bundled model definition.")
+        }
+        self.bundledModel = bundledModel
         self.models = models
         self.capabilities = capabilities
         self.modelScanner = modelScanner
@@ -95,10 +94,8 @@ final class ModelManager: ObservableObject {
         }
         
         // Load selected model from UserDefaults
-        let defaultModelName = models.first(where: { $0.isBundled })?.name
-            ?? PredefinedModels.bundled.name
         selectedModelName = UserDefaults.standard.string(forKey: "selectedLocalModel")
-            ?? defaultModelName
+            ?? bundledModel.name
         
         // Load manual override preference
         isManualModelOverride = UserDefaults.standard.bool(forKey: "isManualModelOverride")
@@ -502,11 +499,15 @@ final class ModelManager: ObservableObject {
 
     // MARK: - Auto Model Selection
     
-    /// Returns the system-recommended model name based on hardware and current language.
+    /// The system-recommended model based on hardware and current language.
     /// Uses UserDefaults "language" setting to determine optimal model.
-    var recommendedModelName: String {
+    private var recommendedModel: WhisperModel {
         let language = UserDefaults.standard.string(forKey: "language") ?? "auto"
-        return capabilities.recommendedModelName(forLanguage: language)
+        return capabilities.recommendedModel(forLanguage: language)
+    }
+
+    var recommendedModelName: String {
+        recommendedModel.name
     }
     
     /// Whether the currently selected model matches the system recommendation.
@@ -555,16 +556,16 @@ final class ModelManager: ObservableObject {
             return
         }
         
-        let recommended = recommendedModelName
+        let recommended = recommendedModel
         
         logger.debug("[AutoSelect] System: RAM=\(self.capabilities.ramGB)GB, Chip generation=\(String(describing: self.capabilities.chipGeneration))")
-        logger.debug("[AutoSelect] Current=\(self.selectedModelName), Recommended=\(recommended)")
+        logger.debug("[AutoSelect] Current=\(self.selectedModelName), Recommended=\(recommended.name)")
         
         // Check if recommended model is downloaded
-        let recommendedIsDownloaded = isModelDownloaded(recommended)
+        let recommendedIsDownloaded = isModelDownloaded(recommended.name)
         
         // If already using recommended AND it's downloaded, we're good
-        if selectedModelName == recommended && recommendedIsDownloaded {
+        if selectedModelName == recommended.name && recommendedIsDownloaded {
             logger.debug("[AutoSelect] Already using recommended model")
             return
         }
@@ -582,15 +583,9 @@ final class ModelManager: ObservableObject {
             return
         }
         
-        // Find the model definition
-        guard let model = PredefinedModels.find(byName: recommended) else {
-            logger.warning("[AutoSelect] Model '\(recommended)' not found in predefined models")
-            return
-        }
-        
         // Start silent download
-        logger.info("[AutoSelect] Starting background download: \(recommended) (\(model.size))")
-        await downloadModelSilently(model)
+        logger.info("[AutoSelect] Starting background download: \(recommended.name) (\(recommended.size))")
+        await downloadModelSilently(recommended)
     }
     
     /// Downloads a model silently (no UI alerts) for auto-upgrade.
@@ -697,12 +692,12 @@ final class ModelManager: ObservableObject {
         guard !isManualModelOverride else { return }
         
         // Get recommended model for this language
-        let recommended = capabilities.recommendedModelName(forLanguage: languageCode)
+        let recommended = capabilities.recommendedModel(forLanguage: languageCode)
         
         // Skip if already downloaded
-        guard !isModelDownloaded(recommended) else {
-            logger.info("[LanguageChange] Optimal model '\(recommended)' already downloaded, switching")
-            selectedModelName = recommended
+        guard !isModelDownloaded(recommended.name) else {
+            logger.info("[LanguageChange] Optimal model '\(recommended.name)' already downloaded, switching")
+            selectedModelName = recommended.name
             return
         }
         
@@ -712,39 +707,32 @@ final class ModelManager: ObservableObject {
             return
         }
         
-        // Find model definition
-        guard let model = PredefinedModels.find(byName: recommended) else {
-            logger.warning("[LanguageChange] Model '\(recommended)' not found in predefined models")
-            return
-        }
-        
         // Download in background
-        logger.info("[LanguageChange] Starting background download of '\(recommended)'")
-        await downloadModelSilently(model)
+        logger.info("[LanguageChange] Starting background download of '\(recommended.name)'")
+        await downloadModelSilently(recommended)
     }
     
     /// Checks if we should upgrade to a language-optimized model.
     /// E.g., switching to English might benefit from .en model.
     private func checkForLanguageOptimizedUpgrade(_ languageCode: String) async {
-        let recommended = capabilities.recommendedModelName(forLanguage: languageCode)
+        let recommended = capabilities.recommendedModel(forLanguage: languageCode)
         
         // If we're already using the recommended model, nothing to do
-        if selectedModelName == recommended {
+        if selectedModelName == recommended.name {
             return
         }
         
         // If recommended is downloaded, switch to it
-        if isModelDownloaded(recommended) {
-            logger.info("[LanguageChange] Switching to better model for '\(languageCode)': \(recommended)")
-            selectedModelName = recommended
+        if isModelDownloaded(recommended.name) {
+            logger.info("[LanguageChange] Switching to better model for '\(languageCode)': \(recommended.name)")
+            selectedModelName = recommended.name
             return
         }
         
         // If on WiFi, download the better model
         if isOnWiFi {
-            guard let model = PredefinedModels.find(byName: recommended) else { return }
-            logger.info("[LanguageChange] Downloading better model for '\(languageCode)': \(recommended)")
-            await downloadModelSilently(model)
+            logger.info("[LanguageChange] Downloading better model for '\(languageCode)': \(recommended.name)")
+            await downloadModelSilently(recommended)
         }
     }
 }

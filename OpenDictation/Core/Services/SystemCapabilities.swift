@@ -10,7 +10,11 @@ struct SystemCapabilities {
     
     /// Cached system capabilities - hardware doesn't change during app lifetime.
     /// Pattern: ProcessInfo.processInfo, FileManager.default
-    static let current = detect()
+    static let current = SystemCapabilities(
+        // Reference: https://github.com/huggingface/swift-coreml-diffusers/blob/main/Diffusion/DiffusionApp.swift
+        ramGB: Int(ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)),
+        chipGeneration: sysctlString(for: "machdep.cpu.brand_string").flatMap(chipGeneration(fromBrand:))
+    )
     
     // MARK: - Properties
     
@@ -50,37 +54,13 @@ struct SystemCapabilities {
         return .large
     }
     
-    /// Returns the recommended model name based on hardware and user's language setting.
+    /// Returns the recommended model based on hardware and user's language setting.
     /// - Parameter language: User's selected language code (e.g., "en", "es", "auto")
-    /// - Returns: Model name optimized for this language and hardware
-    func recommendedModelName(forLanguage language: String) -> String {
-        let model = PredefinedModels.recommendedModel(forLanguage: language, tier: recommendedTier)
-        return model.name
-    }
-    
-    // MARK: - Factory Method
-    
-    /// Detects current system capabilities.
-    /// - Returns: SystemCapabilities with detected RAM and chip.
-    static func detect() -> SystemCapabilities {
-        let ramGB = detectRAM()
-        let brand = sysctlString(for: "machdep.cpu.brand_string")
-        
-        return SystemCapabilities(
-            ramGB: ramGB,
-            chipGeneration: brand.flatMap(chipGeneration(fromBrand:))
-        )
+    func recommendedModel(forLanguage language: String) -> WhisperModel {
+        PredefinedModels.recommendedModel(forLanguage: language, tier: recommendedTier)
     }
     
     // MARK: - Private Detection Methods
-    
-    /// Detects system RAM in gigabytes.
-    /// Reference: https://github.com/huggingface/swift-coreml-diffusers/blob/main/Diffusion/DiffusionApp.swift
-    private static func detectRAM() -> Int {
-        let physicalMemory = ProcessInfo.processInfo.physicalMemory
-        // Convert bytes to GB (rounded)
-        return Int(physicalMemory / (1024 * 1024 * 1024))
-    }
     
     /// Reads the M-series generation from a CPU brand string such as "Apple M4 Pro".
     /// Reference: https://github.com/RunanywhereAI/runanywhere-sdks
