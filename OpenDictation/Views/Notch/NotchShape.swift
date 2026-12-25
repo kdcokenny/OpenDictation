@@ -1,133 +1,41 @@
 import SwiftUI
 
-/// Custom notch shape with ear curves built into the path geometry.
-///
-/// Uses Boring Notch corner radii values:
-/// - Collapsed: top 6, bottom 14
-/// - Expanded: top 6, bottom 24
-///
-/// Only animates bottomCornerRadius to avoid corner "popping" artifacts.
+/// The notch outline: a black tab that hangs from the top edge of the screen. It flares outwards
+/// into a small "ear" at each top corner and is rounded at the bottom.
 struct NotchShape: Shape {
-    
     var topCornerRadius: CGFloat
     var bottomCornerRadius: CGFloat
-    
-    // MARK: - Animatable (mew-notch pattern: only animate bottomRadius)
-    
+
+    /// Only the bottom radius animates. Animating the top one too makes the ears visibly pop.
     var animatableData: CGFloat {
         get { bottomCornerRadius }
         set { bottomCornerRadius = newValue }
     }
-    
-    // MARK: - Shape (mew-notch path exactly)
-    
+
     func path(in rect: CGRect) -> Path {
+        let sideX = rect.minX + topCornerRadius
+
+        // The left half from the top down: the ear, the straight side, the bottom corner.
+        let leftHalf = [
+            CGPoint(x: rect.minX, y: rect.minY),
+            CGPoint(x: sideX, y: rect.minY), // control point of the ear
+            CGPoint(x: sideX, y: rect.minY + topCornerRadius),
+            CGPoint(x: sideX, y: rect.maxY - bottomCornerRadius),
+            CGPoint(x: sideX, y: rect.maxY), // control point of the bottom corner
+            CGPoint(x: sideX + bottomCornerRadius, y: rect.maxY)
+        ]
+        // The same points, mirrored and in reverse order, lead back up the right half.
+        let rightHalf = leftHalf.reversed().map { CGPoint(x: rect.minX + rect.maxX - $0.x, y: $0.y) }
+
         var path = Path()
-        
-        let topRadius = topCornerRadius
-        let bottomRadius = bottomCornerRadius
-        
-        // Start at top-left corner
-        path.move(
-            to: CGPoint(
-                x: rect.minX,
-                y: rect.minY
-            )
-        )
-        
-        // LEFT EAR - curves down and to the right
-        path.addQuadCurve(
-            to: CGPoint(
-                x: rect.minX + topRadius,
-                y: rect.minY + topRadius
-            ),
-            control: CGPoint(
-                x: rect.minX + topRadius,
-                y: rect.minY
-            )
-        )
-        
-        // Left edge - go down to bottom-left corner
-        path.addLine(
-            to: CGPoint(
-                x: rect.minX + topRadius,
-                y: rect.maxY - bottomRadius
-            )
-        )
-        
-        // Bottom-left corner
-        path.addQuadCurve(
-            to: CGPoint(
-                x: rect.minX + topRadius + bottomRadius,
-                y: rect.maxY
-            ),
-            control: CGPoint(
-                x: rect.minX + topRadius,
-                y: rect.maxY
-            )
-        )
-        
-        // Bottom edge
-        path.addLine(
-            to: CGPoint(
-                x: rect.maxX - topRadius - bottomRadius,
-                y: rect.maxY
-            )
-        )
-        
-        // Bottom-right corner
-        path.addQuadCurve(
-            to: CGPoint(
-                x: rect.maxX - topRadius,
-                y: rect.maxY - bottomRadius
-            ),
-            control: CGPoint(
-                x: rect.maxX - topRadius,
-                y: rect.maxY
-            )
-        )
-        
-        // Right edge - go up to top-right
-        path.addLine(
-            to: CGPoint(
-                x: rect.maxX - topRadius,
-                y: rect.minY + topRadius
-            )
-        )
-        
-        // RIGHT EAR - curves up and to the right
-        path.addQuadCurve(
-            to: CGPoint(
-                x: rect.maxX,
-                y: rect.minY
-            ),
-            control: CGPoint(
-                x: rect.maxX - topRadius,
-                y: rect.minY
-            )
-        )
-        
-        // Top edge - close the path back to start
+        path.move(to: leftHalf[0])
+        for half in [leftHalf, rightHalf] {
+            path.addLine(to: half[0])
+            path.addQuadCurve(to: half[2], control: half[1])
+            path.addLine(to: half[3])
+            path.addQuadCurve(to: half[5], control: half[4])
+        }
         path.closeSubpath()
-        
         return path
     }
-}
-
-// MARK: - Preview
-
-#Preview("NotchShape - Collapsed") {
-    NotchShape(topCornerRadius: 6, bottomCornerRadius: 14)
-        .fill(Color.black)
-        .frame(width: 192, height: 37)  // 180 + 12 (6*2 for ears)
-        .padding(40)
-        .background(Color.gray.opacity(0.3))
-}
-
-#Preview("NotchShape - Expanded") {
-    NotchShape(topCornerRadius: 6, bottomCornerRadius: 24)
-        .fill(Color.black)
-        .frame(width: 262, height: 37)  // 180 + 12 + 70 (35*2 expansions)
-        .padding(40)
-        .background(Color.gray.opacity(0.3))
 }

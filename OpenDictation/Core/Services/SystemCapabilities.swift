@@ -2,8 +2,6 @@ import Foundation
 import Darwin
 
 /// Detects system hardware capabilities for automatic model selection.
-/// Uses sysctlbyname for hardware detection following IINA/Aerial patterns.
-/// Reference: https://github.com/iina/iina/blob/develop/iina/Sysctl.swift
 struct SystemCapabilities {
     
     /// Cached system capabilities - hardware doesn't change during app lifetime.
@@ -62,18 +60,15 @@ struct SystemCapabilities {
         return Int(match.1)
     }
     
-    /// Reference: https://github.com/iina/iina/blob/develop/iina/Sysctl.swift
+    /// Reads a text value from the kernel, or nil if the name is unknown.
     private static func sysctlString(for name: String) -> String? {
-        var size = 0
-        guard sysctlbyname(name, nil, &size, nil, 0) == 0 else {
-            return nil
-        }
+        var byteCount = 0
+        guard sysctlbyname(name, nil, &byteCount, nil, 0) == 0 else { return nil }
         
-        var value = [CChar](repeating: 0, count: size)
-        guard sysctlbyname(name, &value, &size, nil, 0) == 0 else {
-            return nil
-        }
+        var bytes = [UInt8](repeating: 0, count: byteCount)
+        guard sysctlbyname(name, &bytes, &byteCount, nil, 0) == 0 else { return nil }
         
-        return String(cString: value)
+        // The kernel ends the text with a zero byte.
+        return String(bytes: bytes.prefix { $0 != 0 }, encoding: .utf8)
     }
 }

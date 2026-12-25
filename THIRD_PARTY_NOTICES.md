@@ -88,11 +88,19 @@ Open Dictation uses KeyboardShortcuts for the dictation shortcut.
 
 Open Dictation uses LaunchAtLogin-Modern for the Launch at Login setting.
 
+## VibeMeter
+
+- Project: [VibeMeter](https://github.com/steipete/VibeMeter)
+- Copyright: Copyright (c) 2025 Peter Steinberger
+- License: [MIT License](https://github.com/steipete/VibeMeter/blob/main/LICENSE)
+
+Open Dictation's offer to move itself to the Applications folder is based on code from VibeMeter.
+
 ## License texts
 
 ### MIT License
 
-This text applies to whisper.cpp, Whisper, Silero VAD, Sparkle, KeyboardShortcuts, LaunchAtLogin-Modern, and nom, each under its own copyright notice above.
+This text applies to whisper.cpp, Whisper, Silero VAD, Sparkle, KeyboardShortcuts, LaunchAtLogin-Modern, VibeMeter, and nom, each under its own copyright notice above.
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 >
