@@ -27,14 +27,8 @@ struct DictationHistoryEntry: Identifiable, Equatable {
     let context: ContextProfile
     var transcriptionStatus: TranscriptionStatus
     var deliveryStatus: DeliveryStatus
-    var lastTranscript: String?
-
-    var transcript: String? {
-        if case .succeeded(let text) = transcriptionStatus {
-            return text
-        }
-        return lastTranscript
-    }
+    /// The last successful transcript. A failed retry keeps it.
+    var transcript: String?
 
     var isTranscribing: Bool {
         switch transcriptionStatus {
@@ -66,7 +60,7 @@ final class DictationHistoryService: ObservableObject {
     @Published private(set) var entries: [DictationHistoryEntry] = []
 
     private let logger = Logger.app(category: "DictationHistoryService")
-    private let fileManager: FileManager
+    private let fileManager = FileManager.default
     private let cacheDirectory: URL
     private let maxEntries: Int
     private let timeToLive: TimeInterval
@@ -77,7 +71,6 @@ final class DictationHistoryService: ObservableObject {
     private var pruneTask: Task<Void, Never>?
 
     init(
-        fileManager: FileManager = .default,
         cacheDirectory: URL? = nil,
         maxEntries: Int = Defaults.maxEntries,
         timeToLive: TimeInterval = Defaults.timeToLive,
@@ -86,8 +79,7 @@ final class DictationHistoryService: ObservableObject {
         pasteboard: NSPasteboard = .general,
         writePasteboardString: ((NSPasteboard, String) -> Bool)? = nil
     ) {
-        self.fileManager = fileManager
-        self.cacheDirectory = cacheDirectory ?? fileManager
+        self.cacheDirectory = cacheDirectory ?? FileManager.default
             .temporaryDirectory
             .appendingPathComponent(
                 "\(Bundle.main.bundleIdentifier ?? "com.opendictation").Recent",
@@ -104,7 +96,6 @@ final class DictationHistoryService: ObservableObject {
             $0.setString($1, forType: .string)
         }
 
-        ensureCacheDirectory()
         cleanupRetainedAudio()
     }
 
@@ -127,7 +118,7 @@ final class DictationHistoryService: ObservableObject {
             context: context,
             transcriptionStatus: .pending,
             deliveryStatus: .notAttempted,
-            lastTranscript: nil
+            transcript: nil
         )
 
         entries.insert(entry, at: 0)
@@ -148,11 +139,7 @@ final class DictationHistoryService: ObservableObject {
         updateEntry(id: id) { entry in
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             entry.expiresAt = now().addingTimeInterval(timeToLive)
-            if trimmed.isEmpty {
-                entry.lastTranscript = nil
-            } else {
-                entry.lastTranscript = trimmed
-            }
+            entry.transcript = trimmed.isEmpty ? nil : trimmed
             entry.transcriptionStatus = trimmed.isEmpty ? .empty : .succeeded(trimmed)
         }
     }
@@ -201,14 +188,10 @@ final class DictationHistoryService: ObservableObject {
         }
     }
 
-    @discardableResult
     func copyTranscript(id: UUID) -> Bool {
         pruneExpiredEntries()
 
-        guard let text = entries.first(where: { $0.id == id })?.transcript,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return false
-        }
+        guard let text = entries.first(where: { $0.id == id })?.transcript else { return false }
 
         let snapshot = PasteboardSnapshot(of: pasteboard)
         let changeCount = pasteboard.clearContents()
@@ -239,16 +222,12 @@ final class DictationHistoryService: ObservableObject {
     }
 
     func cleanupRetainedAudio() {
-        for entry in entries {
-            deleteAudio(for: entry)
-        }
         entries.removeAll()
 
         do {
             if fileManager.fileExists(atPath: cacheDirectory.path) {
                 try fileManager.removeItem(at: cacheDirectory)
             }
-            ensureCacheDirectory()
         } catch {
             logger.warning("Failed to clean recent audio cache: \(error.localizedDescription)")
         }
@@ -271,9 +250,6 @@ final class DictationHistoryService: ObservableObject {
             .appendingPathExtension(sourceURL.pathExtension.isEmpty ? "wav" : sourceURL.pathExtension)
 
         do {
-            if fileManager.fileExists(atPath: destinationURL.path) {
-                try fileManager.removeItem(at: destinationURL)
-            }
             try fileManager.copyItem(at: sourceURL, to: destinationURL)
             return destinationURL
         } catch {
@@ -284,11 +260,7 @@ final class DictationHistoryService: ObservableObject {
 
     private func pruneOverflowEntries() {
         while entries.count > maxEntries {
-            let index = entries.indices.reversed().first(where: { !entries[$0].isTranscribing })
-                ?? entries.indices.last
-
-            guard let index else { return }
-
+            let index = entries.lastIndex(where: { !$0.isTranscribing }) ?? entries.count - 1
             let removed = entries.remove(at: index)
             deleteAudio(for: removed)
         }
@@ -312,8 +284,6 @@ final class DictationHistoryService: ObservableObject {
     }
 
     private func ensureCacheDirectory() {
-        guard !fileManager.fileExists(atPath: cacheDirectory.path) else { return }
-
         do {
             try fileManager.createDirectory(
                 at: cacheDirectory,
@@ -337,14 +307,9 @@ final class DictationHistoryService: ObservableObject {
 
         let delay = max(0, nextExpiration.timeIntervalSince(now()))
         pruneTask = Task { [weak self] in
-            let nanoseconds = UInt64(delay * 1_000_000_000)
-            if nanoseconds > 0 {
-                try? await Task.sleep(nanoseconds: nanoseconds)
-            }
+            try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
-            await MainActor.run {
-                self?.pruneExpiredEntries()
-            }
+            self?.pruneExpiredEntries()
         }
     }
 }
