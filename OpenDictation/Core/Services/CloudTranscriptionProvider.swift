@@ -167,7 +167,7 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
             throw TranscriptionError.audioFileNotFound
         }
         
-        let body = buildMultipartBody(
+        let body = try buildMultipartBody(
             boundary: boundary,
             audioData: audioData,
             audioFileName: audioURL.lastPathComponent,
@@ -319,7 +319,7 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
     
     // MARK: - Multipart Form Data
     
-    private func buildMultipartBody(boundary: String, audioData: Data, audioFileName: String, context: ContextProfile, configuration: CloudTranscriptionConfiguration) -> Data {
+    private func buildMultipartBody(boundary: String, audioData: Data, audioFileName: String, context: ContextProfile, configuration: CloudTranscriptionConfiguration) throws -> Data {
         var body = Data()
         let crlf = "\r\n"
         
@@ -364,12 +364,9 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
             appendString("\(language)\(crlf)")
         }
 
-        // Prompt field (only if context provides one)
-        if let prompt = context.whisperPrompt {
-            appendString("--\(boundary)\(crlf)")
-            appendString("Content-Disposition: form-data; name=\"prompt\"\(crlf)\(crlf)")
-            appendString("\(prompt)\(crlf)")
-        }
+        appendString("--\(boundary)\(crlf)")
+        appendString("Content-Disposition: form-data; name=\"prompt\"\(crlf)\(crlf)")
+        appendString("\(try context.whisperPrompt)\(crlf)")
         
         // Closing boundary
         appendString("--\(boundary)--\(crlf)")

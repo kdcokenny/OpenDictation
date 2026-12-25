@@ -20,30 +20,32 @@ enum ContextProfile: Equatable {
   }
 
   /// The initial prompt to bias Whisper transcription for this context.
-  /// Includes a bounded list of terms from the personal dictionary when available.
-  var whisperPrompt: String? {
-    let basePrompt: String
-    switch self {
-    case .prose:
-      // Natural language prompt for proper punctuation/capitalization.
-      // Pattern from VoiceInk - a greeting that demonstrates the style.
-      basePrompt = "Hello, how are you doing today? I hope you're having a great day."
+  /// Includes a bounded list of terms from the personal dictionary when it has any.
+  /// Throws when the stored dictionary can't be read.
+  var whisperPrompt: String {
+    get throws {
+      let basePrompt: String
+      switch self {
+      case .prose:
+        // Natural language prompt for proper punctuation/capitalization.
+        // Pattern from VoiceInk - a greeting that demonstrates the style.
+        basePrompt = "Hello, how are you doing today? I hope you're having a great day."
 
-    case .code:
-      // Natural sentence with tech vocabulary for style emulation.
-      // Whisper emulates STYLE, not instructions - use real sentences.
-      // Pattern from VoiceInk: natural language that demonstrates the style.
-      basePrompt = """
-        I'm working on TypeScript and Python code with React, NextJS, Supabase, \
-        and Vercel. I'll run git pull, git push, use npm and bun, and work with \
-        the API, SDK, and CLI. Let me check the useEffect and useState hooks.
-        """
-    }
+      case .code:
+        // Natural sentence with tech vocabulary for style emulation.
+        // Whisper emulates STYLE, not instructions - use real sentences.
+        // Pattern from VoiceInk: natural language that demonstrates the style.
+        basePrompt = """
+          I'm working on TypeScript and Python code with React, NextJS, Supabase, \
+          and Vercel. I'll run git pull, git push, use npm and bun, and work with \
+          the API, SDK, and CLI. Let me check the useEffect and useState hooks.
+          """
+      }
 
-    guard let dictionary = try? DictationDictionary.load(),
-          let vocabulary = dictionary.promptVocabulary else {
-      return basePrompt
+      guard let vocabulary = try DictationDictionary.load().promptVocabulary else {
+        return basePrompt
+      }
+      return "\(basePrompt) Vocabulary: \(vocabulary)."
     }
-    return "\(basePrompt) Vocabulary: \(vocabulary)."
   }
 }
