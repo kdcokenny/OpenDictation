@@ -25,7 +25,7 @@ actor TranscriptionCoordinator {
         UserDefaults.standard.set(mode.rawValue, forKey: "transcriptionMode")
     }
 
-    private func selectedLocalEngine() throws -> LocalSpeechEngine {
+    nonisolated func selectedLocalEngine() throws -> LocalSpeechEngine {
         let value = UserDefaults.standard.string(forKey: "localSpeechEngine") ?? LocalSpeechEngine.whisper.rawValue
         guard let engine = LocalSpeechEngine(rawValue: value) else {
             throw TranscriptionError.invalidConfiguration("Choose a supported speech engine in Settings.")

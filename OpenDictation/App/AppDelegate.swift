@@ -239,8 +239,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
 
             // Preserve Whisper's existing upgrade policy only when Whisper is selected.
-            let engine = UserDefaults.standard.string(forKey: "localSpeechEngine") ?? "whisper"
-            if TranscriptionCoordinator.shared.currentMode == .local && engine == LocalSpeechEngine.whisper.rawValue {
+            if TranscriptionCoordinator.shared.currentMode == .local,
+               (try? TranscriptionCoordinator.shared.selectedLocalEngine()) == .whisper {
                 await ModelManager.shared.checkAndUpgradeIfNeeded()
                 await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
             }
