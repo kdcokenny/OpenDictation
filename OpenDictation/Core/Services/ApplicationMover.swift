@@ -27,10 +27,10 @@ final class ApplicationMover {
         
         if runningFromDMG {
             logger.info("App is running from DMG, offering to move to Applications")
-            return showMoveDialog(reason: .dmg)
+            return showMoveDialog(message: "Open Dictation is running from a disk image. Move it to your Applications folder for the best experience.")
         } else if let location = temporaryLocation {
             logger.info("App is running from temporary location: \(location), offering to move")
-            return showMoveDialog(reason: .temporaryLocation(location))
+            return showMoveDialog(message: "Open Dictation is running from your \(location) folder. Move it to Applications for the best experience.")
         }
         return false
     }
@@ -58,75 +58,11 @@ final class ApplicationMover {
     
     /// Returns true if the app is running from a mounted DMG.
     private static func isRunningFromDMG() -> Bool {
-        let bundlePath = Bundle.main.bundlePath
+        guard Bundle.main.bundlePath.hasPrefix("/Volumes/") else { return false }
         
-        // First check: path starts with /Volumes/ (quick heuristic)
-        guard bundlePath.hasPrefix("/Volumes/") else { return false }
-        
-        // Second check: use statfs to check filesystem type
-        var stat = statfs()
-        guard statfs(bundlePath, &stat) == 0 else { return false }
-        
-        // Get filesystem type name
-        let fsTypeName = withUnsafePointer(to: &stat.f_fstypename) { ptr in
-            ptr.withMemoryRebound(to: CChar.self, capacity: Int(MFSTYPENAMELEN)) { cPtr in
-                String(cString: cPtr)
-            }
-        }
-        
-        // DMGs are typically mounted as "hfs" or "apfs"
-        // To be sure it's a DMG (not a regular volume), check with hdiutil
-        if fsTypeName == "hfs" || fsTypeName == "apfs" {
-            return verifyDMGWithHdiutil(path: bundlePath)
-        }
-        
-        return false
-    }
-    
-    /// Uses hdiutil to verify if the path is on a DMG.
-    private static func verifyDMGWithHdiutil(path: String) -> Bool {
-        // Extract volume path from bundle path (e.g., /Volumes/Open Dictation)
-        let components = path.components(separatedBy: "/")
-        guard components.count >= 3, components[1] == "Volumes" else { return false }
-        let volumePath = "/" + components[1] + "/" + components[2]
-        
-        // Run hdiutil info -plist and check if our volume is listed
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-        process.arguments = ["info", "-plist"]
-        
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        
-        do {
-            try process.run()
-            // Read before waiting. hdiutil can't exit while its output fills the pipe.
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            guard let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-                  let images = plist["images"] as? [[String: Any]] else {
-                return false
-            }
-            
-            // Check if any mounted image contains our volume
-            for image in images {
-                if let entities = image["system-entities"] as? [[String: Any]] {
-                    for entity in entities {
-                        if let mountPoint = entity["mount-point"] as? String,
-                           mountPoint == volumePath {
-                            return true
-                        }
-                    }
-                }
-            }
-        } catch {
-            logger.warning("Failed to run hdiutil: \(error.localizedDescription)")
-            // Fall back to path-based detection
-            return path.hasPrefix("/Volumes/")
-        }
-        
-        return false
+        // Releases ship as a compressed, read-only image. Writable volumes are deliberately left alone.
+        let values = try? Bundle.main.bundleURL.resourceValues(forKeys: [.volumeIsReadOnlyKey])
+        return values?.volumeIsReadOnly == true
     }
     
     /// Detects if the app is running from a temporary location.
@@ -151,26 +87,12 @@ final class ApplicationMover {
     
     // MARK: - Move Dialog
     
-    private enum MoveReason {
-        case dmg
-        case temporaryLocation(String)
-    }
-    
     @MainActor
-    private static func showMoveDialog(reason: MoveReason) -> Bool {
+    private static func showMoveDialog(message: String) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.icon = NSApp.applicationIconImage
-        
-        switch reason {
-        case .dmg:
-            alert.messageText = "Move to Applications?"
-            alert.informativeText = "Open Dictation is running from a disk image. Move it to your Applications folder for the best experience."
-        case .temporaryLocation(let location):
-            alert.messageText = "Move to Applications?"
-            alert.informativeText = "Open Dictation is running from your \(location) folder. Move it to Applications for the best experience."
-        }
-        
+        alert.messageText = "Move to Applications?"
+        alert.informativeText = message
         alert.addButton(withTitle: "Move to Applications")
         alert.addButton(withTitle: "Not Now")
         
@@ -280,13 +202,10 @@ final class ApplicationMover {
                 if let error = error {
                     logger.error("Failed to relaunch: \(error.localizedDescription)")
                     // Present error to user so they know what happened
-                    let alert = NSAlert()
-                    alert.alertStyle = .warning
-                    alert.messageText = "Relaunch Failed"
-                    alert.informativeText = "Failed to launch from new location. Please launch the app manually from Applications."
-                    alert.runModal()
-                    NSApp.terminate(nil)
-                    return
+                    showError(
+                        "Failed to launch from new location. Please launch the app manually from Applications.",
+                        title: "Relaunch Failed"
+                    )
                 }
                 NSApp.terminate(nil)
             }
@@ -294,12 +213,11 @@ final class ApplicationMover {
     }
     
     @MainActor
-    private static func showError(_ message: String) {
+    private static func showError(_ message: String, title: String = "Move Failed") {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Move Failed"
+        alert.messageText = title
         alert.informativeText = message
-        alert.addButton(withTitle: "OK")
         alert.runModal()
     }
 }
