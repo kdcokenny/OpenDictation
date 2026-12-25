@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var dictationHistoryService: DictationHistoryService?
     private var audioFeedbackService: AudioFeedbackService?
     private var recordingService: RecordingService?
-    private var stateMachine: DictationStateMachine?
+    private let stateMachine = DictationStateMachine()
     private var settingsWindow: NSWindow?
     private var recentWindow: NSWindow?
     private var cancellables = Set<AnyCancellable>()
@@ -232,14 +232,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         
         // Wire escape key to state machine
         monitor.onEscapePressed = { [weak self] in
-            self?.stateMachine?.send(.escapePressed)
+            self?.stateMachine.send(.escapePressed)
         }
         
         // Only consume escape while there is a dictation to cancel.
         // Using state machine as source of truth is more robust than window visibility
         // which can desync after window corruption.
         monitor.shouldHandleEscape = { [weak self] modifiers in
-            guard self?.stateMachine?.state.isCancellable == true else { return false }
+            guard self?.stateMachine.state.isCancellable == true else { return false }
             let shortcut = KeyboardShortcuts.getShortcut(for: .toggleDictation)
             return EscapeKeyMonitor.isCancel(
                 modifiers: modifiers,
@@ -290,9 +290,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     
     private func setupStateMachine() {
-        let sm = DictationStateMachine()
-        stateMachine = sm
-        
         // Wire up panel callbacks (only if notch panel exists)
         wireNotchPanelCallbacks()
         
@@ -312,14 +309,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self = self,
-                      let sm = self.stateMachine,
-                      sm.state == .recording,
-                      !sm.isStopRequested else { return }
+                guard let self,
+                      self.stateMachine.state == .recording,
+                      !self.stateMachine.isStopRequested else { return }
 
                 // Update state machine (source of truth)
                 let context = ContextDetector.detect()
-                sm.currentContext = context
+                self.stateMachine.currentContext = context
 
                 // Sync to panel display
                 self.notchPanel?.setContext(context)
@@ -327,7 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         
         // Wire up state machine callbacks
-        sm.onShowPanel = { [weak self] _ in
+        stateMachine.onShowPanel = { [weak self] _ in
             guard let self = self else { return }
             
             // Defensive rebuild if panel is missing or unhealthy (volumeHUD pattern)
@@ -353,22 +349,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             
             // Show panel if available (non-notch Macs get audio feedback only)
             // Pass captured context to the panel for icon display
-            if let sm = self.stateMachine {
-                self.notchPanel?.setContext(sm.currentContext)
-            }
+            self.notchPanel?.setContext(self.stateMachine.currentContext)
             self.notchPanel?.show()
         }
         
-        sm.onHidePanel = { [weak self, weak sm] in
-            guard let self = self, let sm = sm else { return }
+        stateMachine.onHidePanel = { [weak self] in
+            guard let self else { return }
             
             // Only hide panel if it exists (non-notch Macs skip this)
             guard let panel = self.notchPanel else {
-                sm.send(.dismissCompleted)
+                self.stateMachine.send(.dismissCompleted)
                 return
             }
             
-            switch sm.state {
+            switch self.stateMachine.state {
             case .success, .copiedToClipboard:
                 panel.dismiss(after: NotchOverlayPanel.successDisplayDuration)
             case .error:
@@ -380,7 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         
-        sm.onInsertText = { [weak self] text in
+        stateMachine.onInsertText = { [weak self] text in
             guard let self = self,
                   let service = self.textInsertionService else {
                 return .failed("Text delivery unavailable.")
@@ -393,41 +387,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return result
         }
         
-        sm.onCancel = { [weak self] sessionID in
+        stateMachine.onCancel = { [weak self] sessionID in
             self?.cancelSessionWork(sessionID: sessionID)
         }
         
         // MARK: Recording callbacks
         
-        sm.onStartRecording = { [weak self, weak sm] sessionID in
-            Task { @MainActor [weak self, weak sm] in
-                guard let sm,
-                      sm.activeSessionID == sessionID,
-                      sm.state == .recording,
-                      !sm.isStopRequested else { return }
+        stateMachine.onStartRecording = { [weak self] sessionID in
+            Task { @MainActor [weak self] in
+                guard self?.stateMachine.activeSessionID == sessionID,
+                      self?.stateMachine.state == .recording,
+                      self?.stateMachine.isStopRequested == false else { return }
 
                 let validationError = await TranscriptionCoordinator.shared.validateCurrentMode()
 
                 guard let self,
-                      sm.activeSessionID == sessionID,
-                      sm.state == .recording,
-                      !sm.isStopRequested else { return }
+                      self.stateMachine.activeSessionID == sessionID,
+                      self.stateMachine.state == .recording,
+                      !self.stateMachine.isStopRequested else { return }
 
                 if let validationError {
                     self.logger.warning("Cannot start dictation: \(validationError)")
-                    sm.send(.transcriptionFailed(sessionID: sessionID, error: validationError))
+                    self.stateMachine.send(.transcriptionFailed(sessionID: sessionID, error: validationError))
                     return
                 }
 
-                self.requestMicrophoneAndStartRecording(
-                    sessionID: sessionID,
-                    stateMachine: sm
-                )
+                self.requestMicrophoneAndStartRecording(sessionID: sessionID)
             }
         }
 
-        sm.onStopRecording = { [weak self, weak sm] sessionID in
-            guard let self, let sm else { return }
+        stateMachine.onStopRecording = { [weak self] sessionID in
+            guard let self else { return }
 
             guard self.recordingSessionID == sessionID else {
                 self.logger.debug("Ignoring stop for a session that does not own the recorder")
@@ -441,16 +431,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             do {
                 guard let recordedURL = try self.recordingService?.stopRecording() else {
                     self.logger.warning("No recording available")
-                    sm.send(.transcriptionFailed(sessionID: sessionID, error: "No recording available"))
+                    self.stateMachine.send(.transcriptionFailed(sessionID: sessionID, error: "No recording available"))
                     return
                 }
                 audioURL = recordedURL
             } catch {
-                sm.send(.transcriptionFailed(sessionID: sessionID, error: error.localizedDescription))
+                self.stateMachine.send(.transcriptionFailed(sessionID: sessionID, error: error.localizedDescription))
                 return
             }
             
-            let context = sm.currentContext
+            let context = self.stateMachine.currentContext
             let historyEntryID = self.dictationHistoryService?.createEntry(
                 audioURL: audioURL,
                 context: context
@@ -461,39 +451,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             
             // Notify that transcription has started (shows processing state)
             // Brief delay to allow UI to update
-            DispatchQueue.main.asyncAfter(deadline: .now() + Timing.transcriptionStartedDelay) {
-                sm.send(.transcriptionStarted(sessionID: sessionID))
+            DispatchQueue.main.asyncAfter(deadline: .now() + Timing.transcriptionStartedDelay) { [weak self] in
+                self?.stateMachine.send(.transcriptionStarted(sessionID: sessionID))
             }
             
             // Start transcription task
-            // Capture state machine reference before entering Task for Swift 6 concurrency safety
             self.transcriptionAudioURLs[sessionID] = audioURL
-            let stateMachine = sm
             self.transcriptionTasks[sessionID] = Task { [weak self] in
                 defer {
                     self?.finishTranscriptionWork(sessionID: sessionID, audioURL: audioURL)
                 }
                 
                 do {
-                    // Capture state machine reference again inside Task if needed, but it's captured outside
                     let text = try await TranscriptionCoordinator.shared.transcribe(audioURL: audioURL, context: context)
                     
                     // Check if task was cancelled
                     guard !Task.isCancelled else { return }
                     
                     await MainActor.run {
-                        guard stateMachine.activeSessionID == sessionID else { return }
+                        guard let self, self.stateMachine.activeSessionID == sessionID else { return }
 
                         if let historyEntryID {
-                            self?.dictationHistoryService?.markTranscriptionSucceeded(
+                            self.dictationHistoryService?.markTranscriptionSucceeded(
                                 id: historyEntryID,
                                 text: text
                             )
-                            self?.currentHistoryEntryID = nil
-                            self?.activeHistoryEntryID = historyEntryID
+                            self.currentHistoryEntryID = nil
+                            self.activeHistoryEntryID = historyEntryID
                         }
-                        stateMachine.send(.transcriptionCompleted(sessionID: sessionID, text: text))
-                        self?.activeHistoryEntryID = nil
+                        self.stateMachine.send(.transcriptionCompleted(sessionID: sessionID, text: text))
+                        self.activeHistoryEntryID = nil
                     }
                 } catch {
                     // Check if task was cancelled
@@ -501,16 +488,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     
                     self?.logger.error("Transcription failed: \(error.localizedDescription)")
                     await MainActor.run {
-                        guard stateMachine.activeSessionID == sessionID else { return }
+                        guard let self, self.stateMachine.activeSessionID == sessionID else { return }
 
                         if let historyEntryID {
-                            self?.dictationHistoryService?.markTranscriptionFailed(
+                            self.dictationHistoryService?.markTranscriptionFailed(
                                 id: historyEntryID,
                                 message: error.localizedDescription
                             )
-                            self?.currentHistoryEntryID = nil
+                            self.currentHistoryEntryID = nil
                         }
-                        stateMachine.send(.transcriptionFailed(
+                        self.stateMachine.send(.transcriptionFailed(
                             sessionID: sessionID,
                             error: error.localizedDescription
                         ))
@@ -519,22 +506,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
-        recordingService?.onRecordingError = { [weak self, weak sm] error in
+        recordingService?.onRecordingError = { [weak self] error in
             guard let self,
-                  let sm,
-                  let sessionID = sm.activeSessionID,
+                  let sessionID = self.stateMachine.activeSessionID,
                   self.recordingSessionID == sessionID else { return }
 
             self.recordingSessionID = nil
-            sm.send(.transcriptionFailed(sessionID: sessionID, error: error.localizedDescription))
+            self.stateMachine.send(.transcriptionFailed(sessionID: sessionID, error: error.localizedDescription))
         }
         
         // Observe state changes to update panel visual state
-        sm.$state
+        stateMachine.$state
             .receive(on: DispatchQueue.main)
-            .sink { [weak self, weak sm] state in
-                guard let self, let sm else { return }
-                let sessionID = sm.activeSessionID
+            .sink { [weak self] state in
+                guard let self else { return }
+                let sessionID = self.stateMachine.activeSessionID
 
                 switch state {
                 case .recording:
@@ -543,19 +529,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 case .processing:
                     self.notchPanel?.setVisualState(.processing)
                 case .success, .copiedToClipboard:
-                    self.playFeedbackAndRestoreVolume(sessionID: sessionID, stateMachine: sm) {
+                    self.playFeedbackAndRestoreVolume(sessionID: sessionID) {
                         $0.playSuccessSound()
                     }
                     self.notchPanel?.setVisualState(.success)
                 case .error(let message):
                     self.lastErrorItem.title = "Last error: \(message)"
                     self.lastErrorItem.isHidden = false
-                    self.playFeedbackAndRestoreVolume(sessionID: sessionID, stateMachine: sm) {
+                    self.playFeedbackAndRestoreVolume(sessionID: sessionID) {
                         $0.playErrorSound()
                     }
                     self.notchPanel?.setVisualState(.error)
                 case .empty:
-                    self.playFeedbackAndRestoreVolume(sessionID: sessionID, stateMachine: sm) {
+                    self.playFeedbackAndRestoreVolume(sessionID: sessionID) {
                         $0.playEmptySound()
                     }
                     self.notchPanel?.setVisualState(.empty)
@@ -568,21 +554,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             .store(in: &cancellables)
         
-        KeyboardShortcuts.onKeyDown(for: .toggleDictation) { [weak self, weak sm] in
-            guard let self, let sm else { return }
-            self.handleHotkeyPressed(stateMachine: sm)
+        KeyboardShortcuts.onKeyDown(for: .toggleDictation) { [weak self] in
+            self?.handleHotkeyPressed()
         }
-        KeyboardShortcuts.onKeyUp(for: .toggleDictation) { [weak self, weak sm] in
-            guard let self, let sm else { return }
-            self.handleHotkeyReleased(stateMachine: sm)
+        KeyboardShortcuts.onKeyUp(for: .toggleDictation) { [weak self] in
+            self?.handleHotkeyReleased()
         }
     }
 
-    private func handleHotkeyPressed(stateMachine: DictationStateMachine) {
+    private func handleHotkeyPressed() {
         switch DictationActivationMode.current() {
         case .toggle:
             heldHotkeySessionID = nil
-            handleToggleHotkey(stateMachine: stateMachine)
+            handleToggleHotkey()
 
         case .hold:
             guard stateMachine.state == .idle else { return }
@@ -592,7 +576,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func handleHotkeyReleased(stateMachine: DictationStateMachine) {
+    private func handleHotkeyReleased() {
         guard DictationActivationMode.current() == .hold,
               let sessionID = heldHotkeySessionID else { return }
 
@@ -601,10 +585,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
               stateMachine.state == .recording,
               !stateMachine.isStopRequested else { return }
 
-        stopOrCancelRecording(stateMachine: stateMachine, sessionID: sessionID)
+        stopOrCancelRecording(sessionID: sessionID)
     }
 
-    private func handleToggleHotkey(stateMachine: DictationStateMachine) {
+    private func handleToggleHotkey() {
         switch stateMachine.state {
         case .idle:
             stateMachine.send(.hotkeyPressed(context: ContextDetector.detect()))
@@ -612,17 +596,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .recording:
             guard let sessionID = stateMachine.activeSessionID,
                   !stateMachine.isStopRequested else { return }
-            stopOrCancelRecording(stateMachine: stateMachine, sessionID: sessionID)
+            stopOrCancelRecording(sessionID: sessionID)
 
         default:
             break
         }
     }
 
-    private func stopOrCancelRecording(
-        stateMachine: DictationStateMachine,
-        sessionID: UUID
-    ) {
+    private func stopOrCancelRecording(sessionID: UUID) {
         guard recordingSessionID == sessionID else {
             // The key was released while microphone permission or startup was pending.
             stateMachine.send(.escapePressed)
@@ -638,7 +619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
     /// Tests error flow using mock mode (no real recording/transcription)
     @objc private func testErrorFlow() {
-        guard let sm = stateMachine else { return }
+        let sm = stateMachine
         
         // Enable mock mode to prevent real recording
         sm.isMockMode = true
@@ -672,10 +653,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Extracted to a method so it can be re-called after panel recreation during screen changes.
     /// Note: Escape key is handled by EscapeKeyMonitor singleton, not panel callbacks.
     private func wireNotchPanelCallbacks() {
-        guard let sm = stateMachine else { return }
-        
-        notchPanel?.onDismissCompleted = { [weak sm] in
-            sm?.send(.dismissCompleted)
+        notchPanel?.onDismissCompleted = { [weak self] in
+            self?.stateMachine.send(.dismissCompleted)
         }
     }
     
@@ -687,7 +666,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The notification also fires for other displays and for EDR changes, so an active
     /// dictation is interrupted only when the notch screen itself changed.
     @objc private func rebuildNotchUI() {
-        guard let stateMachine else { return }
         let screen = NSScreen.findScreenForNotch()
 
         if stateMachine.state != .idle {
@@ -726,10 +704,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
     // MARK: - Recording Helpers
 
-    private func requestMicrophoneAndStartRecording(
-        sessionID: UUID,
-        stateMachine: DictationStateMachine
-    ) {
+    private func requestMicrophoneAndStartRecording(sessionID: UUID) {
         guard stateMachine.activeSessionID == sessionID,
               stateMachine.state == .recording,
               !stateMachine.isStopRequested else { return }
@@ -747,40 +722,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
-        permissionsManager.requestMicrophoneIfNeeded { [weak self, weak stateMachine] granted in
+        permissionsManager.requestMicrophoneIfNeeded { [weak self] granted in
             guard let self,
-                  let stateMachine,
-                  stateMachine.activeSessionID == sessionID,
-                  stateMachine.state == .recording,
-                  !stateMachine.isStopRequested else { return }
+                  self.stateMachine.activeSessionID == sessionID,
+                  self.stateMachine.state == .recording,
+                  !self.stateMachine.isStopRequested else { return }
 
             guard granted else {
                 self.logger.warning("Microphone permission denied")
-                stateMachine.send(.transcriptionFailed(
+                self.stateMachine.send(.transcriptionFailed(
                     sessionID: sessionID,
                     error: "Microphone access required. Please enable in System Settings."
                 ))
                 return
             }
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak stateMachine] in
-                guard let stateMachine,
-                      stateMachine.activeSessionID == sessionID,
-                      stateMachine.state == .recording,
-                      !stateMachine.isStopRequested else { return }
-                self?.startRecordingInternal(sessionID: sessionID)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self,
+                      self.stateMachine.activeSessionID == sessionID,
+                      self.stateMachine.state == .recording,
+                      !self.stateMachine.isStopRequested else { return }
+                self.startRecordingInternal(sessionID: sessionID)
             }
         }
     }
     
     /// Actually starts recording (called after permission is confirmed).
     private func startRecordingInternal(sessionID: UUID) {
-        guard stateMachine?.activeSessionID == sessionID,
-              stateMachine?.state == .recording,
-              stateMachine?.isStopRequested == false else { return }
+        guard stateMachine.activeSessionID == sessionID,
+              stateMachine.state == .recording,
+              !stateMachine.isStopRequested else { return }
 
         guard let recordingService else {
-            stateMachine?.send(.transcriptionFailed(
+            stateMachine.send(.transcriptionFailed(
                 sessionID: sessionID,
                 error: "Recording service unavailable."
             ))
@@ -794,7 +768,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             duckVolumeAndPlayStartSound(sessionID: sessionID)
         } catch {
             logger.error("Failed to start recording: \(error.localizedDescription)")
-            stateMachine?.send(.transcriptionFailed(
+            stateMachine.send(.transcriptionFailed(
                 sessionID: sessionID,
                 error: error.localizedDescription
             ))
@@ -841,7 +815,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         transcriptionTasks.removeAll()
         transcriptionAudioURLs.removeAll()
         discardCurrentHistoryEntry()
-        stateMachine?.send(.forceReset)
+        stateMachine.send(.forceReset)
     }
     
     // MARK: - Audio Feedback Helpers
@@ -860,22 +834,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Whether this session owns the running recorder and has not been asked to stop.
     private func isCapturing(sessionID: UUID) -> Bool {
         recordingSessionID == sessionID
-            && stateMachine?.activeSessionID == sessionID
-            && stateMachine?.state == .recording
-            && stateMachine?.isStopRequested == false
+            && stateMachine.activeSessionID == sessionID
+            && stateMachine.state == .recording
+            && !stateMachine.isStopRequested
     }
 
     /// Plays a feedback sound and restores volume after a delay.
     private func playFeedbackAndRestoreVolume(
         sessionID: UUID?,
-        stateMachine: DictationStateMachine,
         _ playSound: (AudioFeedbackService) -> Void
     ) {
         guard let service = audioFeedbackService else { return }
         playSound(service)
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + Timing.volumeRestoreDelay) { [weak self, weak stateMachine] in
-            if let activeSessionID = stateMachine?.activeSessionID,
+        DispatchQueue.main.asyncAfter(deadline: .now() + Timing.volumeRestoreDelay) { [weak self] in
+            if let activeSessionID = self?.stateMachine.activeSessionID,
                activeSessionID != sessionID {
                 return
             }
