@@ -1,5 +1,5 @@
 # SwiftLint Configuration
-# Based on Stats (35k stars) and Ice (25k stars) patterns
+# Based on the SwiftLint configs of Stats and Ice
 # Focus: catch bugs, not enforce strict style
 
 included:
@@ -25,9 +25,6 @@ disabled_rules:
 # Opt-in rules for catching actual bugs
 opt_in_rules:
   - empty_count              # Both Stats and Ice enable
-  - trailing_newline         # Stats enables
-  - colon                    # Stats enables
-  - comma                    # Stats enables
   - closure_spacing          # Ice enables
 
 custom_rules:
