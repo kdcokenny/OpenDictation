@@ -119,7 +119,7 @@ actor ParakeetTranscriptionProvider: TranscriptionProvider {
 
     private func languageHint() throws -> Language? {
         let languageCode = UserDefaults.standard.string(forKey: "language") ?? "auto"
-        guard !languageCode.isEmpty, languageCode != "auto" else { return nil }
+        guard languageCode != "auto" else { return nil }
 
         switch version {
         case .v2:

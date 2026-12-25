@@ -279,8 +279,13 @@ final class ModelManagerTests: XCTestCase {
         )
     }
 
-    func testLegacyEmptyLanguageUsesAutoDetection() {
-        XCTAssertTrue(bundledModel.supportsLanguage(""))
+    func testEmptyStoredLanguageBecomesAutoDetection() {
+        UserDefaults.standard.set("", forKey: "language")
+
+        let manager = managerWithInstalledModels(["ggml-base"], selected: "ggml-base")
+
+        XCTAssertNil(UserDefaults.standard.string(forKey: "language"))
+        XCTAssertEqual(manager.recommendedModelName, "ggml-base")
     }
 
     func testUnknownSelectedModelFailsLanguageValidation() {

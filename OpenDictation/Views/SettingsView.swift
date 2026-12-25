@@ -140,7 +140,6 @@ struct SettingsView: View {
         .frame(width: Self.windowSize.width, height: Self.windowSize.height)
         .onAppear {
             microphones.refresh()
-            if language.isEmpty { language = "auto" }
             // Only load API key if already in cloud mode (rare - user changed mode previously)
             if transcriptionMode == .cloud {
                 loadApiKey()

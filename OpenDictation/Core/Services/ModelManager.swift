@@ -92,6 +92,11 @@ final class ModelManager: ObservableObject {
         selectedModelName = UserDefaults.standard.string(forKey: "selectedLocalModel")
             ?? bundledModel.name
         
+        // An empty language is an old spelling of auto-detect. Every reader treats a missing one as "auto".
+        if UserDefaults.standard.string(forKey: "language")?.isEmpty == true {
+            UserDefaults.standard.removeObject(forKey: "language")
+        }
+
         // Load manual override preference
         isManualModelOverride = UserDefaults.standard.bool(forKey: "isManualModelOverride")
         

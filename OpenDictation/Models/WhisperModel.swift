@@ -38,8 +38,7 @@ struct WhisperModel: Sendable {
     /// - Parameter languageCode: ISO 639-1 code (e.g., "en", "es") or "auto"
     /// - Returns: true if model can transcribe this language well
     func supportsLanguage(_ languageCode: String) -> Bool {
-        // Empty is the legacy spelling of auto-detect.
-        if languageCode.isEmpty || languageCode == "auto" {
+        if languageCode == "auto" {
             return true
         }
         return isMultilingual ? WhisperLanguages.all[languageCode] != nil : languageCode == "en"

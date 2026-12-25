@@ -21,7 +21,7 @@ enum LocalSpeechEngine: String, CaseIterable, Sendable {
     }
 
     func supportsLanguage(_ language: String) -> Bool {
-        guard !language.isEmpty && language != "auto" else { return true }
+        guard language != "auto" else { return true }
         switch self {
         case .whisper: return WhisperLanguages.all[language] != nil
         case .parakeetV2: return language == "en"
