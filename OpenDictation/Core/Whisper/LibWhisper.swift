@@ -32,10 +32,7 @@ actor WhisperContext {
         // model still has Metal residency sets. ggml reads this when it first creates the Metal device.
         setenv("GGML_METAL_NO_RESIDENCY", "1", 1)
 
-        var params = whisper_context_default_params()
-        params.flash_attn = true
-        
-        guard let context = whisper_init_from_file_with_params(path, params) else {
+        guard let context = whisper_init_from_file_with_params(path, whisper_context_default_params()) else {
             logger.error("Failed to load model at \(path)")
             throw WhisperError.modelLoadFailed
         }
@@ -94,16 +91,8 @@ actor WhisperContext {
         params.language = UnsafePointer(languageBuffer)
         params.initial_prompt = UnsafePointer(promptBuffer)
         
-        params.print_realtime = false
         params.print_progress = false
-        params.print_timestamps = false
-        params.print_special = false
-        params.translate = false
         params.n_threads = Int32(maxThreads)
-        params.offset_ms = 0
-        params.no_context = true
-        params.single_segment = false
-        params.temperature = 0.0
 
         params.abort_callback_user_data = Unmanaged.passUnretained(cancellationState).toOpaque()
         params.abort_callback = { userData in
@@ -117,17 +106,7 @@ actor WhisperContext {
         if let vadPathBuffer {
             params.vad = true
             params.vad_model_path = UnsafePointer(vadPathBuffer)
-            
-            var vadParams = whisper_vad_default_params()
-            vadParams.threshold = 0.50
-            vadParams.min_speech_duration_ms = 250
-            vadParams.min_silence_duration_ms = 100
-            vadParams.max_speech_duration_s = Float.greatestFiniteMagnitude
-            vadParams.speech_pad_ms = 30
-            vadParams.samples_overlap = 0.1
-            params.vad_params = vadParams
         } else {
-            params.vad = false
             Self.logger.debug("VAD disabled (no model path)")
         }
         
