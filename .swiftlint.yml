@@ -5,11 +5,6 @@
 included:
   - OpenDictation
 
-excluded:
-  - Frameworks
-  - deps
-  - build
-
 # Disabled rules (following Stats/Ice patterns - too strict for real-world code)
 disabled_rules:
   - line_length              # Stats disables
