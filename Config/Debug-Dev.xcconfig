@@ -1,5 +1,4 @@
 #include "Debug.xcconfig"
 
-// Development Build Overrides
 PRODUCT_NAME = OpenDictation Dev
 PRODUCT_BUNDLE_IDENTIFIER = com.opendictation.dev

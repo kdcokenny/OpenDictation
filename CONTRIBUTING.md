@@ -28,7 +28,7 @@ make lint
 
 `make ci` runs SwiftLint, the macOS unit tests, and a clean Release build. It also checks that the built app contains the whisper.cpp framework and the two bundled models. Run it before opening a pull request.
 
-Use `make run` to open the development app. `make help` lists the other targets.
+Use `make run` to open the development app. `make help` lists the main targets.
 
 ## SourceKit-LSP editors
 
@@ -43,7 +43,7 @@ Run `make build` once to populate the index, then restart the editor. Repeat tho
 
 ## Code style
 
-Follow the [Swift API Design Guidelines](https://swift.org/documentation/api-design-guidelines/). This project uses two-space indentation and a 100-character line width. Prefer guard clauses for invalid input and use `is` or `has` prefixes for Boolean properties.
+Follow the [Swift API Design Guidelines](https://swift.org/documentation/api-design-guidelines/). This project uses four-space indentation. Prefer guard clauses for invalid input and use `is` or `has` prefixes for Boolean properties.
 
 SwiftLint runs during Xcode builds when it is installed. CI also runs `swiftlint --strict` directly. `make lint-fix` applies SwiftLint's safe automatic corrections, then runs the strict check again.
 

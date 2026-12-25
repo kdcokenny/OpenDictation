@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 
 
 SPARKLE_NAMESPACE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
+MINIMUM_SYSTEM_VERSION = "14.0"
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -17,7 +18,6 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--download-url", required=True)
     parser.add_argument("--signature", required=True)
     parser.add_argument("--size", required=True)
-    parser.add_argument("--minimum-system-version", default="14.0")
     return parser.parse_args()
 
 
@@ -51,7 +51,7 @@ def add_release(arguments: argparse.Namespace) -> None:
     ET.SubElement(
         item,
         f"{{{SPARKLE_NAMESPACE}}}minimumSystemVersion",
-    ).text = arguments.minimum_system_version
+    ).text = MINIMUM_SYSTEM_VERSION
 
     enclosure = ET.SubElement(item, "enclosure")
     enclosure.set("url", arguments.download_url)

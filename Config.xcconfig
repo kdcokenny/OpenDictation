@@ -3,12 +3,9 @@
 //  OpenDictation
 //
 //  Release configuration
-//  Note: The version values are placeholders for local builds.
-//  Release builds inject actual version from git tag.
 //
 
 #include "Config/Shared.xcconfig"
 
 // Installed copies use this ID. Changing it would lose their settings and permissions.
 PRODUCT_BUNDLE_IDENTIFIER = com.opendictation.OpenDictation
-CURRENT_PROJECT_VERSION = 0

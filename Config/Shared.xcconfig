@@ -1,4 +1,6 @@
 // Shared build settings for all configurations
 
-// `make release` overrides this with the version it builds.
+// Default version values. `make release` overrides both on the command line.
+// The build number is above every published one, so the updater does not replace a local build.
 MARKETING_VERSION = 0.0.0-dev
+CURRENT_PROJECT_VERSION = 1000
