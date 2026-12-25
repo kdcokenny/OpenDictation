@@ -9,26 +9,13 @@ import LaunchAtLogin
 struct SettingsView: View {
     static let windowSize = NSSize(width: 540, height: 700)
     
-    // MARK: - Static Helpers
-    
-    /// Returns the system language code if Whisper supports it, otherwise "" (auto-detect).
-    private static var systemLanguageCode: String {
-        guard let preferred = Locale.preferredLanguages.first else {
-            return ""  // auto-detect
-        }
-        let code = Locale(identifier: preferred).language.languageCode?.identifier ?? ""
-        // Return code if Whisper supports it, otherwise auto-detect
-        return WhisperLanguages.all.keys.contains(code) ? code : ""
-    }
-    
     // MARK: - State
     
     /// Transcription mode (local/cloud)
     @AppStorage("transcriptionMode") private var transcriptionModeRaw: String = TranscriptionMode.local.rawValue
     
     /// Language setting - used by both local and cloud modes
-    /// Defaults to system language if supported, otherwise auto-detect
-    @AppStorage("language") private var language: String = SettingsView.systemLanguageCode
+    @AppStorage("language") private var language = "auto"
     
     /// API key stored in Keychain (not @AppStorage for security)
     @State private var apiKey: String = ""
@@ -51,7 +38,6 @@ struct SettingsView: View {
     @AppStorage("localSpeechEngine") private var localEngineRaw = LocalSpeechEngine.whisper.rawValue
     @AppStorage("dictationActivationMode") private var activationMode = DictationActivationMode.toggle.rawValue
     @AppStorage("inputDeviceUID") private var inputDeviceUID = ""
-    @State private var downloadTask: Task<Void, Never>?
     @State private var parakeetDownloadError: String?
     
     // MARK: - Computed
@@ -62,12 +48,6 @@ struct SettingsView: View {
     
     private var localEngine: LocalSpeechEngine {
         LocalSpeechEngine(rawValue: localEngineRaw) ?? .whisper
-    }
-
-    private var languageChoices: [String: String] {
-        var choices = WhisperLanguages.all
-        choices["mt"] = "Maltese"
-        return choices
     }
 
     // MARK: - Body
@@ -131,7 +111,7 @@ struct SettingsView: View {
             // MARK: Language Section (Universal - used by both modes)
             Section {
                 Picker("Language", selection: $language) {
-                    ForEach(Array(languageChoices.sorted(by: { $0.value < $1.value })), id: \.key) { code, name in
+                    ForEach(Array(WhisperLanguages.all.sorted(by: { $0.value < $1.value })), id: \.key) { code, name in
                         Text(name).tag(code)
                     }
                 }
@@ -184,14 +164,14 @@ struct SettingsView: View {
         }
         .onChange(of: localEngineRaw) { _, _ in
             parakeetDownloadError = nil
-            Task { await TranscriptionCoordinator.shared.prewarmSelectedLocalModel() }
+            prepareSelectedEngine()
         }
         .onChange(of: transcriptionModeRaw) { _, newValue in
             // Load API key when user switches to cloud mode
             if TranscriptionMode(rawValue: newValue) == .cloud {
                 loadApiKey()
             }
-            Task { await TranscriptionCoordinator.shared.prewarmSelectedLocalModel() }
+            prepareSelectedEngine()
         }
         .onChange(of: apiKey, initial: false) { _, newValue in
             // Save API key changes (initial: false prevents firing on load)
@@ -209,7 +189,7 @@ struct SettingsView: View {
                     Text(engine.displayName).tag(engine.rawValue)
                 }
             }
-            .disabled(downloadTask != nil)
+            .disabled(parakeetModels.readiness.values.contains(.downloading))
             if let version = localEngine.parakeetVersion {
                 parakeetSettings(version)
             } else {
@@ -245,7 +225,7 @@ struct SettingsView: View {
             if !parakeetModels.isDownloaded(version) || parakeetModels.lastError[version] != nil {
                 Button("Download and Prepare Model") {
                     parakeetDownloadError = nil
-                    downloadTask = Task {
+                    Task {
                         do {
                             try await parakeetModels.prepare(version)
                             await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
@@ -254,7 +234,6 @@ struct SettingsView: View {
                         } catch {
                             parakeetDownloadError = error.localizedDescription
                         }
-                        downloadTask = nil
                     }
                 }
             }
@@ -362,6 +341,18 @@ struct SettingsView: View {
         return try? configuration.endpoint().host
     }
 
+    /// Prepares the engine in use. The language can change while Whisper is inactive,
+    /// so an automatically chosen English-only model may no longer fit it.
+    private func prepareSelectedEngine() {
+        Task {
+            if transcriptionMode == .local, localEngine == .whisper,
+               !modelManager.currentModelSupportsLanguage(language) {
+                await modelManager.handleLanguageChange(to: language)
+            }
+            await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
+        }
+    }
+
     /// Leaves the field alone when the stored key can't be read. Clearing it would delete that key.
     private func loadApiKey() {
         do {
@@ -389,12 +380,11 @@ struct AdvancedModelSettingsView: View {
     @ObservedObject var modelManager: ModelManager
     
     /// Current language setting (to check model compatibility)
-    @AppStorage("language") private var language: String = ""
+    @AppStorage("language") private var language = "auto"
     
     /// Alert for download confirmation
     @State private var showDownloadAlert = false
     @State private var modelToDownload: WhisperModel?
-    @State private var downloadError: String?
     
     /// Whether current model supports selected language
     private var isModelCompatible: Bool {
@@ -419,6 +409,12 @@ struct AdvancedModelSettingsView: View {
                         .foregroundColor(.orange)
                 }
                 .padding(.vertical, 4)
+            }
+            
+            if modelManager.currentModel?.isMultilingual == false {
+                Text("This model only transcribes English.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             
             // Current model info
@@ -482,12 +478,12 @@ struct AdvancedModelSettingsView: View {
                 }
             }
             
-            if let downloadError {
+            if let downloadError = currentDownloadError {
                 Text(downloadError).font(.caption).foregroundStyle(.red)
             }
 
-            // Reset to automatic button (only show if manual override is active)
-            if modelManager.isManualModelOverride {
+            // Reset to automatic button (only show if there is a manual choice to undo)
+            if modelManager.isManualModelOverride || modelManager.requestedModelName != nil {
                 Button("Reset to Automatic") {
                     Task {
                         await modelManager.resetToAutomatic()
@@ -501,15 +497,8 @@ struct AdvancedModelSettingsView: View {
             Button("Download") {
                 if let model = modelToDownload {
                     Task {
-                        downloadError = nil
-                        do {
-                            try await modelManager.downloadModel(model)
-                            modelManager.selectedModelName = model.name
-                            modelManager.isManualModelOverride = true
-                            await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
-                        } catch {
-                            downloadError = error.localizedDescription
-                        }
+                        await modelManager.downloadAndSelect(model)
+                        await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
                     }
                 }
             }
@@ -523,18 +512,24 @@ struct AdvancedModelSettingsView: View {
         }
     }
     
-    /// Current download progress for selected model, if any
+    /// Progress of the download the user asked for, or of the selected model
     private var currentDownloadProgress: Double? {
-        let name = modelToDownload?.name ?? modelManager.selectedModelName
-        return modelManager.downloadProgress[name]
+        modelManager.downloadProgress[modelManager.requestedModelName ?? modelManager.selectedModelName]
+    }
+
+    /// Why the requested model, or the recommended one in automatic mode, could not be downloaded
+    private var currentDownloadError: String? {
+        if let requested = modelManager.requestedModelName {
+            return modelManager.downloadErrors[requested]
+        }
+        return modelManager.isManualModelOverride ? nil : modelManager.downloadErrors[modelManager.recommendedModelName]
     }
     
     /// Handles model selection, prompting for download if needed
     private func selectModel(_ modelName: String) {
         // If already downloaded, just select it
         if modelManager.isModelDownloaded(modelName) {
-            modelManager.selectedModelName = modelName
-            modelManager.isManualModelOverride = true
+            modelManager.selectModel(modelName)
             Task { await TranscriptionCoordinator.shared.prewarmSelectedLocalModel() }
             return
         }

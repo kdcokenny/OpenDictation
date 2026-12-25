@@ -130,6 +130,7 @@ enum WhisperLanguages {
         "ml": "Malayalam",
         "mr": "Marathi",
         "ms": "Malay",
+        "mt": "Maltese",
         "ne": "Nepali",
         "nl": "Dutch",
         "no": "Norwegian",

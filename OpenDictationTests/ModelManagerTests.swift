@@ -6,7 +6,8 @@ final class ModelManagerTests: XCTestCase {
     
     var tempDirectory: URL!
     var sut: ModelManager!
-    private var previousSelectedModel: String?
+    private let defaultsKeys = ["selectedLocalModel", "isManualModelOverride", "language"]
+    private var previousDefaults: [String: Any] = [:]
 
     private let validModelContents = Data("valid model".utf8)
 
@@ -33,17 +34,22 @@ final class ModelManagerTests: XCTestCase {
             .appendingPathComponent("ModelManagerTests_\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
         
-        previousSelectedModel = UserDefaults.standard.string(forKey: "selectedLocalModel")
+        for key in defaultsKeys {
+            previousDefaults[key] = UserDefaults.standard.object(forKey: key)
+            UserDefaults.standard.removeObject(forKey: key)
+        }
         UserDefaults.standard.set(bundledModel.name, forKey: "selectedLocalModel")
         sut = ModelManager(modelsDirectory: tempDirectory, models: [bundledModel])
     }
     
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: tempDirectory)
-        if let previousSelectedModel {
-            UserDefaults.standard.set(previousSelectedModel, forKey: "selectedLocalModel")
-        } else {
-            UserDefaults.standard.removeObject(forKey: "selectedLocalModel")
+        for key in defaultsKeys {
+            if let value = previousDefaults[key] {
+                UserDefaults.standard.set(value, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
         }
         try await super.tearDown()
     }
@@ -154,6 +160,123 @@ final class ModelManagerTests: XCTestCase {
         XCTAssertFalse(name.isEmpty)
         // By default on most Macs it should be ggml-base or ggml-tiny
         XCTAssertTrue(name.contains("ggml-"))
+    }
+
+    func testUnsetLanguageRecommendsAndSelectsTheMultilingualModel() async throws {
+        let manager = managerWithInstalledModels(["ggml-tiny", "ggml-base"], selected: "ggml-tiny")
+        XCTAssertEqual(manager.recommendedModelName, "ggml-base")
+
+        await manager.checkAndUpgradeIfNeeded()
+
+        XCTAssertEqual(manager.selectedModelName, "ggml-base")
+        XCTAssertFalse(manager.isManualModelOverride)
+        // Choosing by the system language would download a second model here.
+        XCTAssertEqual(manager.downloadedModels.map(\.name), ["ggml-tiny", "ggml-base"])
+        XCTAssertTrue(manager.downloadErrors.isEmpty)
+    }
+
+    func testStoredLanguageChangesTheRecommendation() {
+        let manager = managerWithInstalledModels(["ggml-tiny"], selected: "ggml-tiny")
+
+        UserDefaults.standard.set("en", forKey: "language")
+
+        XCTAssertEqual(manager.recommendedModelName, "ggml-base.en")
+    }
+
+    func testUnsupportedLanguageReplacesAnAutomaticEnglishOnlyModel() async {
+        let manager = managerWithInstalledModels(["ggml-base.en", "ggml-base"], selected: "ggml-base.en")
+        XCTAssertFalse(manager.currentModelSupportsLanguage("es"))
+
+        await manager.handleLanguageChange(to: "es")
+
+        XCTAssertEqual(manager.selectedModelName, "ggml-base")
+    }
+
+    func testFinishedRequestSelectsTheModel() async throws {
+        let manager = managerWithInstalledModels(["ggml-tiny", "ggml-base"], selected: "ggml-tiny")
+
+        await manager.downloadAndSelect(try XCTUnwrap(PredefinedModels.find(byName: "ggml-base")))
+
+        XCTAssertEqual(manager.selectedModelName, "ggml-base")
+        XCTAssertTrue(manager.isManualModelOverride)
+        XCTAssertNil(manager.requestedModelName)
+    }
+
+    func testFailedRequestKeepsTheSelectionUntilALaterChoiceClearsIt() async {
+        await sut.downloadAndSelect(undownloadableModel)
+
+        XCTAssertEqual(sut.requestedModelName, undownloadableModel.name)
+        XCTAssertNotNil(sut.downloadErrors[undownloadableModel.name])
+        XCTAssertEqual(sut.selectedModelName, bundledModel.name)
+        XCTAssertFalse(sut.isManualModelOverride)
+
+        sut.selectModel(bundledModel.name)
+
+        XCTAssertNil(sut.requestedModelName)
+        XCTAssertTrue(sut.isManualModelOverride)
+    }
+
+    func testResetToAutomaticClearsTheRequest() async {
+        let manager = managerWithInstalledModels(["ggml-tiny", "ggml-base"], selected: "ggml-tiny")
+        await manager.downloadAndSelect(undownloadableModel)
+
+        await manager.resetToAutomatic()
+
+        XCTAssertNil(manager.requestedModelName)
+        XCTAssertEqual(manager.selectedModelName, "ggml-base")
+    }
+
+    func testDownloadsHaveNoTotalTimeLimitAndUseMeteredNetworksOnlyWhenAllowed() {
+        let automatic = ModelDownloader.sessionConfiguration(allowsMeteredNetwork: false)
+        XCTAssertEqual(automatic.timeoutIntervalForRequest, 60)
+        XCTAssertEqual(
+            automatic.timeoutIntervalForResource,
+            URLSessionConfiguration.default.timeoutIntervalForResource
+        )
+        XCTAssertFalse(automatic.allowsExpensiveNetworkAccess)
+        XCTAssertFalse(automatic.allowsConstrainedNetworkAccess)
+
+        let confirmed = ModelDownloader.sessionConfiguration(allowsMeteredNetwork: true)
+        XCTAssertTrue(confirmed.allowsExpensiveNetworkAccess)
+        XCTAssertTrue(confirmed.allowsConstrainedNetworkAccess)
+    }
+
+    func testWhisperSupportsMaltese() {
+        XCTAssertEqual(WhisperLanguages.all["mt"], "Maltese")
+        XCTAssertTrue(LocalSpeechEngine.whisper.supportsLanguage("mt"))
+    }
+
+    func testEnglishOnlyModelStillAcceptsAutoDetection() throws {
+        let englishOnly = try XCTUnwrap(PredefinedModels.find(byName: "ggml-base.en"))
+
+        XCTAssertFalse(englishOnly.isMultilingual)
+        XCTAssertTrue(englishOnly.supportsLanguage("auto"))
+        XCTAssertFalse(englishOnly.supportsLanguage("es"))
+    }
+
+    private var undownloadableModel: WhisperModel {
+        WhisperModel(
+            id: UUID(), name: "undownloadable", displayName: "Undownloadable", size: "1 byte",
+            downloadURL: "http://example.com/not-https.bin", expectedByteCount: 1, sha256: "",
+            isMultilingual: true, description: "Test model"
+        )
+    }
+
+    /// An 8 GB M2 Mac, where the language decides between the two base models.
+    private func managerWithInstalledModels(_ names: [String], selected: String) -> ModelManager {
+        let installed = names.map {
+            DownloadedModel(name: $0, url: tempDirectory.appendingPathComponent("\($0).bin"))
+        }
+        UserDefaults.standard.set(selected, forKey: "selectedLocalModel")
+        return ModelManager(
+            modelsDirectory: tempDirectory,
+            capabilities: SystemCapabilities(ramGB: 8, chipGeneration: 2),
+            modelScanner: { _, _ in
+                ModelDirectoryScan(
+                    downloadedModels: installed, validationErrors: [:], unrecognizedFiles: [], directoryError: nil
+                )
+            }
+        )
     }
 
     func testLegacyEmptyLanguageUsesAutoDetection() {

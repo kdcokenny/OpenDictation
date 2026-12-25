@@ -34,6 +34,9 @@ final class ModelManager: ObservableObject {
     /// The latest user-visible download or validation error for each model.
     @Published private(set) var downloadErrors: [String: String] = [:]
     
+    /// The model the user last asked to download and use. Any later choice clears it.
+    @Published private(set) var requestedModelName: String?
+
     /// Whether user has manually overridden automatic model selection
     @Published var isManualModelOverride: Bool {
         didSet {
@@ -52,6 +55,7 @@ final class ModelManager: ObservableObject {
     private var activeDownloaders: [String: ModelDownloader] = [:]
 
     private let models: [WhisperModel]
+    private let capabilities: SystemCapabilities
     private let modelScanner: @Sendable (URL, [WhisperModel]) -> ModelDirectoryScan
     private var initialModelScanTask: Task<ModelDirectoryScan, Never>?
     private var didFinishInitialModelScan = false
@@ -72,11 +76,13 @@ final class ModelManager: ObservableObject {
     internal init(
         modelsDirectory: URL? = nil,
         models: [WhisperModel] = PredefinedModels.all,
+        capabilities: SystemCapabilities = .current,
         modelScanner: @escaping @Sendable (URL, [WhisperModel]) -> ModelDirectoryScan = { directory, models in
             ModelDirectoryScanner.scan(directory: directory, models: models)
         }
     ) {
         self.models = models
+        self.capabilities = capabilities
         self.modelScanner = modelScanner
         if let customDir = modelsDirectory {
             self.modelsDirectory = customDir
@@ -363,7 +369,8 @@ final class ModelManager: ObservableObject {
     
     /// Downloads a model from Hugging Face.
     /// Progress is reported via the `downloadProgress` published property.
-    func downloadModel(_ model: WhisperModel) async throws {
+    /// - Parameter allowsMeteredNetwork: Allows hotspots and Low Data Mode. Only for downloads the user confirmed.
+    func downloadModel(_ model: WhisperModel, allowsMeteredNetwork: Bool = false) async throws {
         try await waitForInitialScan()
         guard let url = URL(string: model.downloadURL),
               url.scheme == "https",
@@ -419,7 +426,7 @@ final class ModelManager: ObservableObject {
                             continuation.resume(throwing: ModelDownloadError.missingTemporaryFile)
                         }
                     }
-                    downloader.start(url: url)
+                    downloader.start(url: url, allowsMeteredNetwork: allowsMeteredNetwork)
                 }
             } onCancel: {
                 Task { @MainActor in
@@ -462,13 +469,44 @@ final class ModelManager: ObservableObject {
         downloadErrors.removeValue(forKey: model.name)
     }
     
+    // MARK: - User Model Selection
+
+    /// Selects an installed model and turns automatic selection off.
+    func selectModel(_ modelName: String) {
+        requestedModelName = nil
+        selectedModelName = modelName
+        isManualModelOverride = true
+    }
+
+    /// Downloads a model the user picked, then selects it unless they chose something else meanwhile.
+    /// `downloadModel` publishes any failure in `downloadErrors`.
+    func downloadAndSelect(_ model: WhisperModel) async {
+        requestedModelName = model.name
+        do {
+            try await downloadModel(model, allowsMeteredNetwork: true)
+        } catch {
+            return
+        }
+        selectAfterDownload()
+    }
+
+    /// Selects the model the user is waiting for, or the recommended one in automatic mode.
+    /// Every download ends here because a request can join one that is already running.
+    private func selectAfterDownload() {
+        if let requestedModelName, isModelDownloaded(requestedModelName) {
+            selectModel(requestedModelName)
+        } else if !isManualModelOverride {
+            applyRecommendedModel()
+        }
+    }
+
     // MARK: - Auto Model Selection
     
     /// Returns the system-recommended model name based on hardware and current language.
     /// Uses UserDefaults "language" setting to determine optimal model.
     var recommendedModelName: String {
         let language = UserDefaults.standard.string(forKey: "language") ?? "auto"
-        return SystemCapabilities.current.recommendedModelName(forLanguage: language)
+        return capabilities.recommendedModelName(forLanguage: language)
     }
     
     /// Whether the currently selected model matches the system recommendation.
@@ -517,11 +555,9 @@ final class ModelManager: ObservableObject {
             return
         }
         
-        // Get cached system capabilities
-        let capabilities = SystemCapabilities.current
-        let recommended = capabilities.recommendedModelName
+        let recommended = recommendedModelName
         
-        logger.debug("[AutoSelect] System: RAM=\(capabilities.ramGB)GB, Chip=\(capabilities.chipGeneration.rawValue)")
+        logger.debug("[AutoSelect] System: RAM=\(self.capabilities.ramGB)GB, Chip generation=\(String(describing: self.capabilities.chipGeneration))")
         logger.debug("[AutoSelect] Current=\(self.selectedModelName), Recommended=\(recommended)")
         
         // Check if recommended model is downloaded
@@ -558,7 +594,7 @@ final class ModelManager: ObservableObject {
     }
     
     /// Downloads a model silently (no UI alerts) for auto-upgrade.
-    /// On completion, automatically switches to the new model.
+    /// On completion, automatically switches to the new model unless the user chose another.
     private func downloadModelSilently(_ model: WhisperModel) async {
         do {
             try await downloadModel(model)
@@ -567,13 +603,8 @@ final class ModelManager: ObservableObject {
             return
         }
         
-        // If download succeeded and we're still in auto mode, switch to new model
-        if isModelDownloaded(model.name) && !isManualModelOverride {
-            logger.info("[AutoSelect] Download completed, switching to \(model.name)")
-            applyRecommendedModel()
-        } else if !isModelDownloaded(model.name) {
-            logger.warning("[AutoSelect] Download failed or was cancelled")
-        }
+        logger.info("[AutoSelect] Download completed: \(model.name)")
+        selectAfterDownload()
     }
     
     /// Switches to the recommended model.
@@ -592,6 +623,7 @@ final class ModelManager: ObservableObject {
     /// Resets to automatic model selection.
     /// Clears manual override and triggers upgrade check.
     func resetToAutomatic() async {
+        requestedModelName = nil
         isManualModelOverride = false
         await checkAndUpgradeIfNeeded()
     }
@@ -665,7 +697,7 @@ final class ModelManager: ObservableObject {
         guard !isManualModelOverride else { return }
         
         // Get recommended model for this language
-        let recommended = SystemCapabilities.current.recommendedModelName(forLanguage: languageCode)
+        let recommended = capabilities.recommendedModelName(forLanguage: languageCode)
         
         // Skip if already downloaded
         guard !isModelDownloaded(recommended) else {
@@ -694,7 +726,7 @@ final class ModelManager: ObservableObject {
     /// Checks if we should upgrade to a language-optimized model.
     /// E.g., switching to English might benefit from .en model.
     private func checkForLanguageOptimizedUpgrade(_ languageCode: String) async {
-        let recommended = SystemCapabilities.current.recommendedModelName(forLanguage: languageCode)
+        let recommended = capabilities.recommendedModelName(forLanguage: languageCode)
         
         // If we're already using the recommended model, nothing to do
         if selectedModelName == recommended {
@@ -986,27 +1018,30 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
     }
     
     /// Starts downloading from the given URL.
-    /// Uses Apple's URLSession Wi-Fi-only configuration as a safety net.
-    /// Pattern from Cheetah Whisper downloader: https://github.com/leetcode-mafia/cheetah
-    func start(url: URL) {
+    func start(url: URL, allowsMeteredNetwork: Bool = false) {
         currentProgress = 0
         
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 60
-        config.timeoutIntervalForResource = 600 // 10 minutes for large models
-        
-        // Apple-style Wi-Fi only: won't use cellular or hotspot
-        // Respects user's "Low Data Mode" setting automatically
-        config.allowsExpensiveNetworkAccess = false
-        config.allowsConstrainedNetworkAccess = false
-        
         // Key: delegate on main queue for UI updates
-        let session = URLSession(configuration: config, delegate: self, delegateQueue: .main)
+        let session = URLSession(
+            configuration: Self.sessionConfiguration(allowsMeteredNetwork: allowsMeteredNetwork),
+            delegate: self,
+            delegateQueue: .main
+        )
         session.sessionDescription = url.lastPathComponent
         self.downloadSession = session
         
         let task = session.downloadTask(with: url)
         task.resume()
+    }
+    
+    /// Uses Apple's URLSession Wi-Fi-only configuration as a safety net for automatic downloads.
+    /// Pattern from Cheetah Whisper downloader: https://github.com/leetcode-mafia/cheetah
+    static func sessionConfiguration(allowsMeteredNetwork: Bool) -> URLSessionConfiguration {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 60
+        config.allowsExpensiveNetworkAccess = allowsMeteredNetwork
+        config.allowsConstrainedNetworkAccess = allowsMeteredNetwork
+        return config
     }
     
     /// Cancels the download.

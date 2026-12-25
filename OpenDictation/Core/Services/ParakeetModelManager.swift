@@ -49,6 +49,10 @@ enum ParakeetError: LocalizedError, Sendable {
 /// Only `prepare(_:)` may download. All other loading paths require a complete local cache.
 @MainActor
 final class ParakeetModelManager: ObservableObject {
+    typealias DownloadAndLoad = @Sendable (
+        URL, AsrModelVersion, @escaping @Sendable (Double) -> Void
+    ) async throws -> AsrModels
+
     private struct Preparation: Sendable {
         let id: UUID
         let task: Task<AsrModels, Error>
@@ -64,13 +68,22 @@ final class ParakeetModelManager: ObservableObject {
     private var preparations: [ParakeetModelVersion: Preparation] = [:]
     private let cacheDirectory: (ParakeetModelVersion) -> URL
     private var modelOperationInProgress = false
+    private let downloadAndLoad: DownloadAndLoad
 
     init(
         cacheDirectory: @escaping (ParakeetModelVersion) -> URL = { version in
             AsrModels.defaultCacheDirectory(for: version.fluidAudioVersion)
+        },
+        downloadAndLoad: @escaping DownloadAndLoad = { directory, version, reportProgress in
+            try await AsrModels.downloadAndLoad(
+                to: directory,
+                version: version,
+                progressHandler: { reportProgress($0.fractionCompleted) }
+            )
         }
     ) {
         self.cacheDirectory = cacheDirectory
+        self.downloadAndLoad = downloadAndLoad
         refreshReadiness()
     }
 
@@ -102,21 +115,14 @@ final class ParakeetModelManager: ObservableObject {
         let preparationID = UUID()
         let directory = cacheDirectory(version)
         let fluidVersion = version.fluidAudioVersion
+        let downloadAndLoad = self.downloadAndLoad
         let task = Task<AsrModels, Error> { [weak self] in
             try Task.checkCancellation()
-            return try await AsrModels.downloadAndLoad(
-                to: directory,
-                version: fluidVersion,
-                progressHandler: { [weak self] progress in
-                    Task { @MainActor [weak self] in
-                        self?.recordProgress(
-                            progress.fractionCompleted,
-                            for: version,
-                            preparationID: preparationID
-                        )
-                    }
+            return try await downloadAndLoad(directory, fluidVersion) { [weak self] progress in
+                Task { @MainActor [weak self] in
+                    self?.recordProgress(progress, for: version, preparationID: preparationID)
                 }
-            )
+            }
         }
         let preparation = Preparation(id: preparationID, task: task)
         preparations[version] = preparation
@@ -179,7 +185,8 @@ final class ParakeetModelManager: ObservableObject {
     ) {
         guard preparations[version]?.id == preparationID,
               readiness[version] == .downloading else { return }
-        downloadProgress[version] = progress
+        // FluidAudio reports a new sequence for each model, and its download fills only the first half.
+        downloadProgress[version] = max(downloadProgress[version] ?? 0, min(progress * 2, 1))
     }
 
     private func isCurrent(
@@ -213,7 +220,7 @@ final class ParakeetModelManager: ObservableObject {
         }
 
         guard isDownloaded(version) else {
-            readiness[version] = .notDownloaded
+            refreshReadiness(for: version)
             throw ParakeetError.modelNotDownloaded(version)
         }
         guard !modelOperationInProgress else {
