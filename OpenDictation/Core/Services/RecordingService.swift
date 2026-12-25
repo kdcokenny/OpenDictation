@@ -249,7 +249,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
     }
 
     private let url: URL
-    private let failureHandler: @Sendable (AudioQueueOperationError) -> Void
+    private let failureHandler: @Sendable (CoreAudioOperationError) -> Void
     private let callbackQueue = DispatchQueue(label: "com.opendictation.audio-input")
     private let lock = NSLock()
 
@@ -259,12 +259,12 @@ private final class AudioQueueRecorder: @unchecked Sendable {
     private var acceptsBuffers = false
     private var isStopping = false
     private var didReportFailure = false
-    private var recordingError: AudioQueueOperationError?
+    private var recordingError: CoreAudioOperationError?
     private var isRunningListenerInstalled = false
 
     init(
         url: URL,
-        failureHandler: @escaping @Sendable (AudioQueueOperationError) -> Void
+        failureHandler: @escaping @Sendable (CoreAudioOperationError) -> Void
     ) {
         self.url = url
         self.failureHandler = failureHandler
@@ -286,7 +286,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
             operation: "create the input queue"
         )
         guard let createdQueue else {
-            throw AudioQueueOperationError(
+            throw CoreAudioOperationError(
                 operation: "create the input queue",
                 status: kAudioQueueErr_InvalidQueueType
             )
@@ -310,7 +310,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
                 operation: "create the WAV file"
             )
             guard let file else {
-                throw AudioQueueOperationError(
+                throw CoreAudioOperationError(
                     operation: "create the WAV file",
                     status: kAudioFileUnspecifiedError
                 )
@@ -351,7 +351,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
                     operation: "allocate an input buffer"
                 )
                 guard let buffer else {
-                    throw AudioQueueOperationError(
+                    throw CoreAudioOperationError(
                         operation: "allocate an input buffer",
                         status: kAudioQueueErr_InvalidBuffer
                     )
@@ -408,7 +408,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
         if let queue {
             let flushStatus = AudioQueueFlush(queue)
             if flushStatus != noErr {
-                firstError = AudioQueueOperationError(
+                firstError = CoreAudioOperationError(
                     operation: "flush final recorded audio",
                     status: flushStatus
                 )
@@ -416,7 +416,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
 
             let stopStatus = AudioQueueStop(queue, true)
             if firstError == nil, stopStatus != noErr {
-                firstError = AudioQueueOperationError(
+                firstError = CoreAudioOperationError(
                     operation: "stop the input queue",
                     status: stopStatus
                 )
@@ -434,7 +434,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
 
             let disposeStatus = AudioQueueDispose(queue, true)
             if firstError == nil, disposeStatus != noErr {
-                firstError = AudioQueueOperationError(
+                firstError = CoreAudioOperationError(
                     operation: "dispose the input queue",
                     status: disposeStatus
                 )
@@ -457,7 +457,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
         if let file {
             let closeStatus = AudioFileClose(file)
             if firstError == nil, closeStatus != noErr {
-                firstError = AudioQueueOperationError(
+                firstError = CoreAudioOperationError(
                     operation: "finalize the WAV file",
                     status: closeStatus
                 )
@@ -503,11 +503,11 @@ private final class AudioQueueRecorder: @unchecked Sendable {
         }
 
         let failureStatus = writeStatus != noErr ? writeStatus : enqueueStatus
-        let bufferError: AudioQueueOperationError?
+        let bufferError: CoreAudioOperationError?
         if failureStatus == noErr {
             bufferError = nil
         } else {
-            bufferError = AudioQueueOperationError(
+            bufferError = CoreAudioOperationError(
                 operation: writeStatus != noErr ? "write recorded audio" : "continue recording",
                 status: failureStatus
             )
@@ -550,14 +550,14 @@ private final class AudioQueueRecorder: @unchecked Sendable {
         )
         let stoppedUnexpectedly = !isStopping && status == noErr && isRunning == 0
         let stateReadFailed = !isStopping && status != noErr
-        let stateError: AudioQueueOperationError?
+        let stateError: CoreAudioOperationError?
         if stateReadFailed {
-            stateError = AudioQueueOperationError(
+            stateError = CoreAudioOperationError(
                 operation: "read the input queue state",
                 status: status
             )
         } else if stoppedUnexpectedly {
-            stateError = AudioQueueOperationError(
+            stateError = CoreAudioOperationError(
                 operation: "keep the selected microphone connected",
                 status: kAudioQueueErr_InvalidDevice
             )
@@ -574,7 +574,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
         reportFailureOnce(stateError)
     }
 
-    private func reportFailureOnce(_ error: AudioQueueOperationError) {
+    private func reportFailureOnce(_ error: CoreAudioOperationError) {
         lock.lock()
         guard !didReportFailure else {
             lock.unlock()
@@ -605,12 +605,6 @@ private final class AudioQueueRecorder: @unchecked Sendable {
             self.audioFile = nil
         }
     }
-
-    private func checkStatus(_ status: OSStatus, operation: String) throws {
-        guard status == noErr else {
-            throw AudioQueueOperationError(operation: operation, status: status)
-        }
-    }
 }
 
 private func audioQueueRunningStateChanged(
@@ -621,13 +615,4 @@ private func audioQueueRunningStateChanged(
     guard propertyID == kAudioQueueProperty_IsRunning, let userData else { return }
     let recorder = Unmanaged<AudioQueueRecorder>.fromOpaque(userData).takeUnretainedValue()
     recorder.runningStateChanged(on: queue)
-}
-
-private struct AudioQueueOperationError: LocalizedError, Sendable {
-    let operation: String
-    let status: OSStatus
-
-    var errorDescription: String? {
-        "Core Audio couldn't \(operation) (error \(status))."
-    }
 }

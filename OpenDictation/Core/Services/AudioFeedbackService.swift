@@ -150,11 +150,7 @@ final class AudioFeedbackService {
         var deviceID = kAudioObjectUnknown
         var propertySize = UInt32(MemoryLayout<AudioDeviceID>.size)
         
-        var propertyAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
+        var propertyAddress = AudioObjectPropertyAddress(kAudioHardwarePropertyDefaultOutputDevice)
         
         let status = AudioObjectGetPropertyData(
             AudioObjectID(kAudioObjectSystemObject),

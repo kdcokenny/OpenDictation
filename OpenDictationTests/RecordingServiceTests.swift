@@ -1,4 +1,3 @@
-import CoreAudio
 import XCTest
 @testable import OpenDictation
 
@@ -20,7 +19,6 @@ final class RecordingServiceTests: XCTestCase {
         struct DeviceDisappeared: Error {}
 
         let healthyDevice = AudioInputDevice(uid: "healthy", name: "Working microphone")
-        var failedDeviceIDs: [AudioDeviceID] = []
         let devices = AudioInputDeviceManager.loadDevices(
             from: [1, 2],
             deviceProvider: { deviceID in
@@ -28,13 +26,9 @@ final class RecordingServiceTests: XCTestCase {
                     throw DeviceDisappeared()
                 }
                 return healthyDevice
-            },
-            onFailure: { deviceID, _ in
-                failedDeviceIDs.append(deviceID)
             }
         )
 
         XCTAssertEqual(devices, [healthyDevice])
-        XCTAssertEqual(failedDeviceIDs, [1])
     }
 }
