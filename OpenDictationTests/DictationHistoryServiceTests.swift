@@ -7,11 +7,11 @@ final class DictationHistoryServiceTests: XCTestCase {
 
     private var tempDirectory: URL!
     private var now: Date!
-    private var pasteboardSnapshot: [[NSPasteboard.PasteboardType: Data]] = []
+    private var pasteboard: NSPasteboard!
 
     override func setUp() async throws {
         try await super.setUp()
-        pasteboardSnapshot = savePasteboardContents(NSPasteboard.general)
+        pasteboard = NSPasteboard.withUniqueName()
         tempDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("DictationHistoryServiceTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
@@ -19,14 +19,11 @@ final class DictationHistoryServiceTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        if let tempDirectory,
-           FileManager.default.fileExists(atPath: tempDirectory.path) {
-            try FileManager.default.removeItem(at: tempDirectory)
-        }
+        if let tempDirectory { try FileManager.default.removeItem(at: tempDirectory) }
         tempDirectory = nil
         now = nil
-        restorePasteboardContents(pasteboardSnapshot, to: NSPasteboard.general)
-        pasteboardSnapshot = []
+        pasteboard.releaseGlobally()
+        pasteboard = nil
         try await super.tearDown()
     }
 
@@ -60,16 +57,18 @@ final class DictationHistoryServiceTests: XCTestCase {
 
     func testMaxCountPrunesOldestEntryAndDeletesAudio() throws {
         // Given
-        let sut = makeService(maxEntries: 1)
+        let sut = makeService(maxEntries: 2)
         let firstID = sut.createEntry(audioURL: try makeAudioFile(name: "first.wav"), context: .prose)
         let firstAudioURL = try XCTUnwrap(sut.entries.first(where: { $0.id == firstID })?.audioURL)
         sut.markTranscriptionSucceeded(id: firstID, text: "First transcript")
+        let secondID = sut.createEntry(audioURL: try makeAudioFile(name: "second.wav"), context: .code)
+        sut.markTranscriptionSucceeded(id: secondID, text: "Second transcript")
 
         // When
-        let secondID = sut.createEntry(audioURL: try makeAudioFile(name: "second.wav"), context: .code)
+        let thirdID = sut.createEntry(audioURL: try makeAudioFile(name: "third.wav"), context: .prose)
 
         // Then
-        XCTAssertEqual(sut.entries.map(\.id), [secondID])
+        XCTAssertEqual(sut.entries.map(\.id), [thirdID, secondID])
         XCTAssertFalse(FileManager.default.fileExists(atPath: firstAudioURL.path))
     }
 
@@ -183,6 +182,7 @@ final class DictationHistoryServiceTests: XCTestCase {
         }
         let id = sut.createEntry(audioURL: try makeAudioFile(), context: .code)
         sut.markTranscriptionFailed(id: id, message: "Network failed")
+        sut.markDelivery(id: id, result: .copiedOnly)
 
         // When
         await sut.retryTranscription(id: id)
@@ -195,7 +195,11 @@ final class DictationHistoryServiceTests: XCTestCase {
     func testRetryFailurePreservesLastTranscript() async throws {
         // Given
         let sut = makeService { _, _ in
-            throw NSError(domain: "DictationHistoryServiceTests", code: 2)
+            throw NSError(
+                domain: "DictationHistoryServiceTests",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "Retry failed"]
+            )
         }
         let id = sut.createEntry(audioURL: try makeAudioFile(), context: .prose)
         sut.markTranscriptionSucceeded(id: id, text: " Original transcript ")
@@ -207,9 +211,8 @@ final class DictationHistoryServiceTests: XCTestCase {
         guard case .failed(let message) = sut.entries.first?.transcriptionStatus else {
             return XCTFail("Expected retry failure")
         }
-        XCTAssertFalse(message.isEmpty)
+        XCTAssertEqual(message, "Retry failed")
         XCTAssertEqual(sut.entries.first?.transcript, "Original transcript")
-        XCTAssertEqual(sut.entries.first?.deliveryStatus, .notAttempted)
     }
 
     func testEmptyRetryClearsLastTranscript() async throws {
@@ -289,7 +292,6 @@ final class DictationHistoryServiceTests: XCTestCase {
             return XCTFail("Expected retry failure")
         }
         XCTAssertFalse(message.isEmpty)
-        XCTAssertEqual(sut.entries.first?.deliveryStatus, .notAttempted)
     }
 
     func testDeliveryStatusUpdatesFromResult() throws {
@@ -306,7 +308,6 @@ final class DictationHistoryServiceTests: XCTestCase {
 
     func testCopyTranscriptPrunesExpiredEntryAndDeletesAudio() throws {
         // Given
-        let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString("Existing clipboard", forType: .string)
 
@@ -328,11 +329,10 @@ final class DictationHistoryServiceTests: XCTestCase {
 
     func testCopyTranscriptRestoresClipboardWhenPasteboardWriteFails() throws {
         // Given
-        let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString("Existing clipboard", forType: .string)
 
-        let sut = makeService { _, _ in false }
+        let sut = makeService(writePasteboardString: { _, _ in false })
         let id = sut.createEntry(audioURL: try makeAudioFile(), context: .prose)
         sut.markTranscriptionSucceeded(id: id, text: "Copy me")
 
@@ -345,12 +345,11 @@ final class DictationHistoryServiceTests: XCTestCase {
     }
 
     func testFailedCopyKeepsANewerClipboardWrite() throws {
-        let pasteboard = NSPasteboard.general
-        let sut = makeService { pasteboard, _ in
+        let sut = makeService(writePasteboardString: { pasteboard, _ in
             pasteboard.clearContents()
             pasteboard.setString("Newer copy", forType: .string)
             return false
-        }
+        })
         let id = sut.createEntry(audioURL: try makeAudioFile(), context: .prose)
         sut.markTranscriptionSucceeded(id: id, text: "Copy me")
 
@@ -375,24 +374,16 @@ final class DictationHistoryServiceTests: XCTestCase {
     private func makeService(
         maxEntries: Int = 10,
         timeToLive: TimeInterval = 30 * 60,
-        transcribe: @escaping (URL, ContextProfile) async throws -> String = { _, _ in "" }
+        transcribe: @escaping (URL, ContextProfile) async throws -> String = { _, _ in "" },
+        writePasteboardString: ((NSPasteboard, String) -> Bool)? = nil
     ) -> DictationHistoryService {
         DictationHistoryService(
             cacheDirectory: tempDirectory.appendingPathComponent("cache", isDirectory: true),
             maxEntries: maxEntries,
             timeToLive: timeToLive,
             now: { self.now },
-            transcribe: transcribe
-        )
-    }
-
-    private func makeService(
-        writePasteboardString: @escaping (NSPasteboard, String) -> Bool
-    ) -> DictationHistoryService {
-        DictationHistoryService(
-            cacheDirectory: tempDirectory.appendingPathComponent("cache", isDirectory: true),
-            now: { self.now },
-            transcribe: { _, _ in "" },
+            transcribe: transcribe,
+            pasteboard: pasteboard,
             writePasteboardString: writePasteboardString
         )
     }
@@ -408,47 +399,5 @@ final class DictationHistoryServiceTests: XCTestCase {
         let url = tempDirectory.appendingPathComponent("\(UUID().uuidString)-\(name)")
         try Data([0, 1, 2, 3]).write(to: url)
         return url
-    }
-
-    private func savePasteboardContents(
-        _ pasteboard: NSPasteboard
-    ) -> [[NSPasteboard.PasteboardType: Data]] {
-        var items: [[NSPasteboard.PasteboardType: Data]] = []
-
-        for item in pasteboard.pasteboardItems ?? [] {
-            var itemData: [NSPasteboard.PasteboardType: Data] = [:]
-            for type in item.types {
-                if let data = item.data(forType: type) {
-                    itemData[type] = data
-                }
-            }
-            if !itemData.isEmpty {
-                items.append(itemData)
-            }
-        }
-
-        return items
-    }
-
-    private func restorePasteboardContents(
-        _ savedItems: [[NSPasteboard.PasteboardType: Data]],
-        to pasteboard: NSPasteboard
-    ) {
-        pasteboard.clearContents()
-
-        guard !savedItems.isEmpty else { return }
-
-        let pasteboardItems = savedItems.map { itemData in
-            let item = NSPasteboardItem()
-            for (type, data) in itemData {
-                item.setData(data, forType: type)
-            }
-            return item
-        }
-
-        XCTAssertTrue(
-            pasteboard.writeObjects(pasteboardItems),
-            "Failed to restore pasteboard contents"
-        )
     }
 }

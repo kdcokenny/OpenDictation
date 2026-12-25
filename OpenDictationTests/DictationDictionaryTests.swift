@@ -46,8 +46,8 @@ final class DictationDictionaryTests: XCTestCase {
         ])
 
         XCTAssertEqual(
-            try dictionary.apply(to: "A café, not cafés."),
-            "A Café du Monde, not cafés."
+            try dictionary.apply(to: "A café, not caféé or écafé."),
+            "A Café du Monde, not caféé or écafé."
         )
     }
 
@@ -71,7 +71,7 @@ final class DictationDictionaryTests: XCTestCase {
         }
     }
 
-    func testEmptyReplacementFailsValidation() {
+    func testEmptyReplacementSourceFailsValidation() {
         XCTAssertThrowsError(try DictationDictionary(replacements: [
             .init(source: "", replacement: "OpenAI")
         ])) {
@@ -170,9 +170,13 @@ final class DictationDictionaryTests: XCTestCase {
         let terms = (1...60).map { "term\($0)" }
         let dictionary = try DictationDictionary(vocabulary: terms)
 
-        let promptTerms = try XCTUnwrap(dictionary.promptVocabulary)
-            .components(separatedBy: ", ")
-        XCTAssertEqual(promptTerms.count, 50)
-        XCTAssertLessThanOrEqual(try XCTUnwrap(dictionary.promptVocabulary).count, 500)
+        XCTAssertEqual(dictionary.promptVocabulary, terms.prefix(50).joined(separator: ", "))
+    }
+
+    func testPromptVocabularyIsCappedByCharacterCount() throws {
+        let terms = ["a", "b", "c", "d"].map { String(repeating: $0, count: 150) }
+        let dictionary = try DictationDictionary(vocabulary: terms)
+
+        XCTAssertEqual(dictionary.promptVocabulary, terms.prefix(3).joined(separator: ", "))
     }
 }

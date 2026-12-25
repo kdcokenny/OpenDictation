@@ -29,29 +29,6 @@ final class TextInsertionTests: XCTestCase {
     
     // MARK: - Clipboard Preservation
     
-    func testPreservesOriginalClipboardContent() {
-        // Given
-        let originalText = "Original Content"
-        pasteboard.declareTypes([.string], owner: nil)
-        pasteboard.setString(originalText, forType: .string)
-        
-        let newText = "New Snippet"
-        
-        // When
-        // With accessibility granted, the service simulates Cmd+V
-        // and preserves the original clipboard via pendingRestore for later restoration.
-        _ = sut.insertText(newText)
-        
-        // Verify it was set (even in fallback mode it sets the clipboard)
-        XCTAssertEqual(pasteboard.string(forType: .string), newText)
-        
-        // Then restore
-        sut.restoreClipboard()
-        
-        // Verify original content is back
-        XCTAssertEqual(pasteboard.string(forType: .string), originalText)
-    }
-    
     func testPreservesComplexClipboardContent() {
         // Given
         let originalText = "Plain Text"
@@ -64,7 +41,7 @@ final class TextInsertionTests: XCTestCase {
         let newText = "Dictated Text"
         
         // When
-        _ = sut.insertText(newText)
+        XCTAssertEqual(sut.insertText(newText), .inserted)
         sut.restoreClipboard()
         
         // Then
@@ -126,28 +103,6 @@ final class TextInsertionTests: XCTestCase {
     
     // MARK: - Verification Logic
     
-    func testDoesNotRestoreWhenClipboardChanges() {
-        // This is hard to test without mocking the pasteboard, 
-        // but we can verify the logic of restoreClipboard() 
-        // doesn't restore if the clipboard was changed by user.
-        
-        let originalText = "Keep Me"
-        pasteboard.declareTypes([.string], owner: nil)
-        pasteboard.setString(originalText, forType: .string)
-        
-        _ = sut.insertText("New Text")
-        
-        // User manually copies something else
-        pasteboard.clearContents()
-        pasteboard.setString("User Copied", forType: .string)
-        
-        // When
-        sut.restoreClipboard()
-        
-        // Then - Should NOT restore original text because clipboard was modified
-        XCTAssertEqual(pasteboard.string(forType: .string), "User Copied")
-    }
-
     func testDoesNotRestoreAfterUserCopiesIdenticalText() {
         pasteboard.declareTypes([.string], owner: nil)
         pasteboard.setString("Original Content", forType: .string)

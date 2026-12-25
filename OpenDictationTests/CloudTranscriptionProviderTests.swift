@@ -15,10 +15,7 @@ final class CloudTranscriptionProviderTests: XCTestCase {
     }
 
     override func tearDown() {
-        if let audioURL,
-           FileManager.default.fileExists(atPath: audioURL.path) {
-            try? FileManager.default.removeItem(at: audioURL)
-        }
+        if let audioURL { try? FileManager.default.removeItem(at: audioURL) }
         audioURL = nil
 
         super.tearDown()
@@ -56,13 +53,11 @@ final class CloudTranscriptionProviderTests: XCTestCase {
         do {
             _ = try await sut.transcribe(audioURL: audioURL, context: .prose)
             XCTFail("Expected transcription to time out")
-        } catch {
-            guard case TranscriptionError.transcriptionTimedOut = error else {
-                XCTFail("Expected transcriptionTimedOut, got \(error)")
-                return
-            }
-
-            XCTAssertEqual(error.localizedDescription, "Transcription timed out.")
+        } catch TranscriptionError.transcriptionTimedOut {
+            XCTAssertEqual(
+                TranscriptionError.transcriptionTimedOut.localizedDescription,
+                "Transcription timed out."
+            )
             XCTAssertEqual(attempts.count, 2)
         }
     }
@@ -82,8 +77,68 @@ final class CloudTranscriptionProviderTests: XCTestCase {
             XCTFail("Expected transcription to be cancelled")
         } catch is CancellationError {
             XCTAssertEqual(attempts.count, 1)
-        } catch {
-            XCTFail("Expected CancellationError, got \(error)")
+        }
+    }
+
+    func testCancellingAfterATransientErrorEndsAsACancellation() async throws {
+        let attempts = AttemptCounter()
+        let (failedUploads, signalFailedUpload) = AsyncStream<Void>.makeStream()
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
+            attempts.increment()
+            signalFailedUpload.yield()
+            throw URLError(.networkConnectionLost)
+        }
+
+        let transcription = Task { [audioURL] in
+            try await sut.transcribe(audioURL: XCTUnwrap(audioURL), context: .prose)
+        }
+        for await _ in failedUploads { break }
+        transcription.cancel()
+
+        do {
+            _ = try await transcription.value
+            XCTFail("Expected transcription to be cancelled")
+        } catch is CancellationError {
+            XCTAssertEqual(attempts.count, 1)
+        }
+    }
+
+    func testMissingAudioFileFailsBeforeUpload() async throws {
+        try FileManager.default.removeItem(at: audioURL)
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
+            XCTFail("Must not upload without an audio file")
+            return try Self.successResponse(text: "Unexpected")
+        }
+
+        do {
+            _ = try await sut.transcribe(audioURL: audioURL, context: .prose)
+            XCTFail("Expected audioFileNotFound")
+        } catch TranscriptionError.audioFileNotFound {
+            // Expected validation error.
+        }
+    }
+
+    func testEmptyAudioFileFailsBeforeUpload() async throws {
+        try Data().write(to: audioURL)
+        let sut = CloudTranscriptionProvider(
+            apiKeyProvider: Self.testAPIKey,
+            configurationProvider: { Self.testConfiguration }
+        ) { _, _ in
+            XCTFail("Must not upload an empty audio file")
+            return try Self.successResponse(text: "Unexpected")
+        }
+
+        do {
+            _ = try await sut.transcribe(audioURL: audioURL, context: .prose)
+            XCTFail("Expected audioFileEmpty")
+        } catch TranscriptionError.audioFileEmpty {
+            // Expected validation error.
         }
     }
 
@@ -100,7 +155,7 @@ final class CloudTranscriptionProviderTests: XCTestCase {
         do {
             _ = try await sut.transcribe(audioURL: audioURL, context: .prose)
             XCTFail("Expected transcription to fail")
-        } catch {
+        } catch TranscriptionError.networkError {
             XCTAssertEqual(attempts.count, 1)
         }
     }
@@ -121,7 +176,7 @@ final class CloudTranscriptionProviderTests: XCTestCase {
         do {
             _ = try await sut.transcribe(audioURL: audioURL, context: .prose)
             XCTFail("Expected API request failure")
-        } catch {
+        } catch let error as TranscriptionError {
             XCTAssertEqual(attempts.count, 1)
             XCTAssertTrue(error.localizedDescription.contains("Server error (401): Invalid API key"))
         }
@@ -141,7 +196,7 @@ final class CloudTranscriptionProviderTests: XCTestCase {
         do {
             _ = try await sut.transcribe(audioURL: audioURL, context: .prose)
             XCTFail("Expected API request failure")
-        } catch {
+        } catch let error as TranscriptionError {
             XCTAssertEqual(error.localizedDescription, "Server error (400): Audio too long")
         }
     }
