@@ -6,7 +6,6 @@ enum NotchVisualState: Equatable {
     case recording
     case processing
     case success
-    case copiedToClipboard
     case error
     case empty
 }

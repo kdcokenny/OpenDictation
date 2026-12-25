@@ -128,7 +128,7 @@ struct NotchDictationView: View {
         switch viewModel.visualState {
         case .recording: .recording
         case .processing: .processing
-        case .success, .copiedToClipboard: .success
+        case .success: .success
         case .error: .error
         case .empty: .empty
         }

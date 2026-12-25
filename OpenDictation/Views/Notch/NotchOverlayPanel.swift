@@ -16,14 +16,14 @@ final class NotchOverlayPanel {
     
     // MARK: - Constants
     
-    /// Duration to show success/clipboard state before dismissing.
-    private static let successDisplayDuration: TimeInterval = 0.4
+    /// Duration to show success state before dismissing.
+    static let successDisplayDuration: TimeInterval = 0.4
     
     /// Duration to show error state before dismissing.
-    private static let errorDisplayDuration: TimeInterval = 0.5
+    static let errorDisplayDuration: TimeInterval = 0.5
     
     /// Duration to wait after shake before dismissing.
-    private static let shakeCompleteDuration: TimeInterval = 0.6
+    static let shakeCompleteDuration: TimeInterval = 0.6
     
     // MARK: - Properties
     
@@ -169,38 +169,9 @@ final class NotchOverlayPanel {
         }
     }
     
-    /// Shows success state, waits briefly, then dismisses.
-    func showSuccessAndDismiss() {
-        viewModel.visualState = .success
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.successDisplayDuration) { [weak self] in
-            self?.hide()
-        }
-    }
-    
-    /// Shows clipboard state, waits briefly, then dismisses.
-    func showClipboardAndDismiss() {
-        viewModel.visualState = .copiedToClipboard
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.successDisplayDuration) { [weak self] in
-            self?.hide()
-        }
-    }
-    
-    /// Shows error state, waits, then dismisses.
-    func showErrorAndDismiss() {
-        viewModel.visualState = .error
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.errorDisplayDuration) { [weak self] in
-            self?.hide()
-        }
-    }
-    
-    /// Shows empty state (shake), waits, then dismisses.
-    func showEmptyAndDismiss() {
-        viewModel.visualState = .empty
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.shakeCompleteDuration) { [weak self] in
+    /// Hides the panel once the current visual state has been on screen for `delay` seconds.
+    func dismiss(after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.hide()
         }
     }
