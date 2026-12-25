@@ -14,14 +14,12 @@ enum TextDeliveryResult: Equatable {
 ///
 /// Implements the "Always Paste" strategy with Apple-quality hardening:
 /// 1. Save current clipboard state (all types, not just string)
-/// 2. Set text to clipboard with multi-tier changeCount verification
+/// 2. Set text to clipboard, then check changeCount and read the text back
 /// 3. Simulate Cmd+V via CGEvent with explicit key events
 /// 4. Restore previous clipboard state after a bounded delay
 ///
 /// Hardening techniques from industry analysis:
 /// - `.combinedSessionState` for proper event coordination
-/// - 3-attempt retry loop for clipboard writes with escalating delays
-/// - changeCount polling (200ms timeout) for asynchronous commitment verification
 /// - Full pasteboard preservation (all types)
 /// - Concurrency lock to prevent overlapping operations
 /// - Event source suppression to prevent input interference
@@ -119,9 +117,6 @@ final class TextInsertionService {
         guard canPaste else {
             logger.warning("Accessibility permission missing - falling back to clipboard copy")
             return .copiedOnly
-        }
-        guard pasteboard.changeCount == insertedChangeCount else {
-            return .failed("Clipboard changed before paste. Try again.")
         }
 
         guard simulatePaste() else {
@@ -325,7 +320,7 @@ final class TextInsertionService {
         }
     }
 
-    // MARK: - Bulletproof Verification Helpers
+    // MARK: - Clipboard Verification
 
     private enum ClipboardWriteResult {
         case verified(changeCount: Int)
@@ -334,96 +329,16 @@ final class TextInsertionService {
     }
 
     private func writeAndVerifyText(_ text: String, to pasteboard: NSPasteboard) -> ClipboardWriteResult {
-        let maxAttempts = 3
-        var ownedChangeCount: Int?
-
-        for attempt in 1...maxAttempts {
-            if attempt > 1 {
-                let delay = Double(attempt - 1) * 0.05 // 50ms, 100ms
-                logger.info("Clipboard write retry \(attempt) after \(delay)s delay")
-                Thread.sleep(forTimeInterval: delay)
-            }
-            if let ownedChangeCount, pasteboard.changeCount != ownedChangeCount {
-                return .ownershipChanged
-            }
-
-            // clearContents returns the generation at the moment we take ownership.
-            // Never substitute a later read, which may belong to another app.
-            let changeCount = pasteboard.clearContents()
-            ownedChangeCount = changeCount
-            guard pasteboard.setString(text, forType: .string) else {
-                logger.warning("Clipboard write failed on attempt \(attempt)/\(maxAttempts)")
-                continue
-            }
-
-            let committed = waitForClipboardCommit(
-                pasteboard: pasteboard,
-                expectedChangeCount: changeCount,
-                timeout: 0.2
-            )
-            guard pasteboard.changeCount == changeCount else { return .ownershipChanged }
-            let verified = committed && verifyClipboardContent(pasteboard: pasteboard, expected: text)
-            guard pasteboard.changeCount == changeCount else { return .ownershipChanged }
-            if verified {
-                return .verified(changeCount: changeCount)
-            }
-
-            logger.warning("Clipboard verification failed on attempt \(attempt)/\(maxAttempts)")
+        // clearContents returns the generation at the moment we take ownership.
+        // Never substitute a later read, which may belong to another app.
+        let changeCount = pasteboard.clearContents()
+        let isWritten = pasteboard.setString(text, forType: .string)
+            && pasteboard.string(forType: .string) == text
+        guard pasteboard.changeCount == changeCount else { return .ownershipChanged }
+        guard isWritten else {
+            logger.error("Clipboard text could not be written or read back")
+            return .failed(changeCount: changeCount)
         }
-
-        // The loop always attempts a write before reaching this point.
-        guard let ownedChangeCount else { preconditionFailure("No clipboard write attempted") }
-        return .failed(changeCount: ownedChangeCount)
-    }
-    
-    /// Polls until pasteboard.changeCount reaches expected value.
-    ///
-    /// - Parameters:
-    ///   - pasteboard: The pasteboard to monitor.
-    ///   - expectedChangeCount: The count we're waiting for.
-    ///   - timeout: Maximum time to wait in seconds.
-    private func waitForClipboardCommit(
-        pasteboard: NSPasteboard,
-        expectedChangeCount: Int,
-        timeout: TimeInterval
-    ) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        let pollInterval: TimeInterval = 0.005 // 5ms polling
-        
-        while Date() < deadline {
-            if pasteboard.changeCount >= expectedChangeCount {
-                return true
-            }
-            Thread.sleep(forTimeInterval: pollInterval)
-        }
-        
-        return false
-    }
-    
-    /// Verifies clipboard content matches expected text with multiple retries.
-    ///
-    /// - Parameters:
-    ///   - pasteboard: The pasteboard to check.
-    ///   - expected: The text we expect to find.
-    ///   - maxRetries: Number of attempts before giving up.
-    private func verifyClipboardContent(
-        pasteboard: NSPasteboard,
-        expected: String,
-        maxRetries: Int = 3
-    ) -> Bool {
-        for attempt in 1...maxRetries {
-            if let current = pasteboard.string(forType: .string), current == expected {
-                return true
-            }
-            
-            if attempt < maxRetries {
-                // Short wait before retry to let system state settle
-                Thread.sleep(forTimeInterval: 0.01) // 10ms
-            }
-        }
-        
-        let actual = pasteboard.string(forType: .string) ?? "<nil>"
-        logger.error("Clipboard verification failed after \(maxRetries) retries. Expected length: \(expected.count), Actual length: \(actual.count)")
-        return false
+        return .verified(changeCount: changeCount)
     }
 }
