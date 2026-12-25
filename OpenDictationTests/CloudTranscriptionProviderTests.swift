@@ -270,6 +270,19 @@ final class CloudTranscriptionProviderTests: XCTestCase {
         }
     }
 
+    func testEmptyAddressAndModelUseTheDefaults() throws {
+        let empty = CloudTranscriptionConfiguration(baseURL: "", model: "", language: "", temperature: 0)
+        let defaults = CloudTranscriptionConfiguration(
+            baseURL: CloudTranscriptionConfiguration.defaultBaseURL,
+            model: CloudTranscriptionConfiguration.defaultModel,
+            language: "", temperature: 0
+        )
+
+        XCTAssertEqual(try empty.endpoint(), try defaults.endpoint())
+        XCTAssertEqual(try empty.endpoint().absoluteString, "https://api.openai.com/v1/audio/transcriptions")
+        XCTAssertEqual(empty.modelName, "whisper-1")
+    }
+
     func testMissingKeychainItemLoadsAsNil() throws {
         XCTAssertNil(try KeychainService.shared.load("CloudTranscriptionProviderTests-\(UUID().uuidString)"))
     }

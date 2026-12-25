@@ -23,8 +23,8 @@ struct SettingsView: View {
     @State private var apiKeyError: String?
     
     /// Cloud settings
-    @AppStorage("baseURL") private var baseURL: String = "https://api.openai.com/v1"
-    @AppStorage("model") private var cloudModel: String = "whisper-1"
+    @AppStorage("baseURL") private var baseURL = CloudTranscriptionConfiguration.defaultBaseURL
+    @AppStorage("model") private var cloudModel = CloudTranscriptionConfiguration.defaultModel
     @AppStorage("temperature") private var cloudTemperature: Double = 0.0
     
     /// Controls section expansion
