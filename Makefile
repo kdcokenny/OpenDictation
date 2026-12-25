@@ -25,18 +25,17 @@ TEST_RESULTS := $(BUILD_DIR)/TestResults.xcresult
 RELEASE_VERSION ?= 0.0.0-dev
 BUILD_NUMBER ?= 1000
 XCODEBUILD_FLAGS ?=
+DMG_PATH := $(DIST_DIR)/OpenDictation-local.dmg
+XCODEBUILD := xcodebuild -project '$(PROJECT)' -scheme '$(SCHEME)' -derivedDataPath '$(BUILD_DIR)'
 
-.PHONY: all build check ci clean clean-all dev dmg generate help lint lint-fix lsp models release run run-release setup test verify-release whisper
+# test and release share BUILD_DIR, and release cleans it, so targets must run in order even with -j.
+.NOTPARALLEL:
+
+.PHONY: all build check ci clean clean-all dmg generate help lint lint-fix lsp models package-dmg release run run-release setup test verify-release whisper
 
 all: build
 
-dev: build run
-
 check:
-	@command -v git >/dev/null || { echo "git is required" >&2; exit 1; }
-	@command -v curl >/dev/null || { echo "curl is required" >&2; exit 1; }
-	@command -v shasum >/dev/null || { echo "shasum is required" >&2; exit 1; }
-	@command -v unzip >/dev/null || { echo "unzip is required" >&2; exit 1; }
 	@command -v xcodebuild >/dev/null || { echo "Xcode is required" >&2; exit 1; }
 	@command -v xcodegen >/dev/null || { echo "xcodegen is required. Install it with: brew install xcodegen" >&2; exit 1; }
 
@@ -67,55 +66,41 @@ models:
 generate:
 	@xcodegen generate --spec project.yml
 
-setup:
-	@$(MAKE) check
-	@$(MAKE) whisper
-	@$(MAKE) models
-	@$(MAKE) generate
+setup: check whisper models generate
 	@echo "Setup complete"
 
 build: setup
-	@xcodebuild \
-		-project '$(PROJECT)' \
-		-scheme '$(SCHEME)' \
+	@$(XCODEBUILD) \
 		-configuration 'Debug (Dev)' \
-		-derivedDataPath '$(BUILD_DIR)' \
 		$(XCODEBUILD_FLAGS) \
 		build
 
 test: setup
 	@rm -rf '$(TEST_RESULTS)'
-	@xcodebuild \
-		-project '$(PROJECT)' \
-		-scheme '$(SCHEME)' \
+	@$(XCODEBUILD) \
 		-configuration Debug \
 		-destination 'platform=macOS' \
-		-derivedDataPath '$(BUILD_DIR)' \
 		-resultBundlePath '$(TEST_RESULTS)' \
 		$(XCODEBUILD_FLAGS) \
 		test
 
 release: setup
-	@xcodebuild \
-		-project '$(PROJECT)' \
-		-scheme '$(SCHEME)' \
+	@scripts/validate-version.sh '$(RELEASE_VERSION)'
+	@[[ '$(BUILD_NUMBER)' =~ ^[0-9]+$$ ]] || { echo "Invalid build number: $(BUILD_NUMBER)" >&2; exit 64; }
+	@$(XCODEBUILD) \
 		-configuration Release \
-		-derivedDataPath '$(BUILD_DIR)' \
 		MARKETING_VERSION='$(RELEASE_VERSION)' \
 		CURRENT_PROJECT_VERSION='$(BUILD_NUMBER)' \
 		ARCHS=arm64 \
 		$(XCODEBUILD_FLAGS) \
 		clean build
-	@scripts/set-app-version.sh '$(APP_PATH)' '$(RELEASE_VERSION)' '$(BUILD_NUMBER)'
 
 verify-release: release
 	@test -x '$(APP_PATH)/Contents/MacOS/OpenDictation' || { echo "Release executable is missing" >&2; exit 1; }
-	@tiny_model="$$(find '$(APP_PATH)/Contents/Resources' -type f -name ggml-tiny.bin -print -quit)"; \
-	test -n "$$tiny_model" || { echo "ggml-tiny.bin is missing from the app" >&2; exit 1; }; \
-	printf '%s  %s\n' '$(WHISPER_TINY_SHA256)' "$$tiny_model" | shasum -a 256 -c -
-	@silero_model="$$(find '$(APP_PATH)/Contents/Resources' -type f -name ggml-silero-v5.1.2.bin -print -quit)"; \
-	test -n "$$silero_model" || { echo "Silero VAD model is missing from the app" >&2; exit 1; }; \
-	printf '%s  %s\n' '$(SILERO_VAD_SHA256)' "$$silero_model" | shasum -a 256 -c -
+	@test "$$(plutil -extract CFBundleShortVersionString raw '$(APP_PATH)/Contents/Info.plist')" = '$(RELEASE_VERSION)' || { echo "App version is not $(RELEASE_VERSION)" >&2; exit 1; }
+	@test "$$(plutil -extract CFBundleVersion raw '$(APP_PATH)/Contents/Info.plist')" = '$(BUILD_NUMBER)' || { echo "App build number is not $(BUILD_NUMBER)" >&2; exit 1; }
+	@printf '%s  %s\n' '$(WHISPER_TINY_SHA256)' '$(APP_PATH)/Contents/Resources/Models/ggml-tiny.bin' | shasum -a 256 -c -
+	@printf '%s  %s\n' '$(SILERO_VAD_SHA256)' '$(APP_PATH)/Contents/Resources/Models/ggml-silero-v5.1.2.bin' | shasum -a 256 -c -
 	@test -d '$(APP_PATH)/Contents/Frameworks/whisper.framework' || { echo "whisper.framework is missing from the app" >&2; exit 1; }
 	@echo "Verified release app and bundled resources"
 
@@ -128,16 +113,18 @@ lint-fix:
 	@swiftlint --fix
 	@swiftlint --strict
 
-ci:
-	@$(MAKE) lint
-	@$(MAKE) test
-	@$(MAKE) verify-release
+ci: lint test verify-release
 
 dmg: verify-release
-	@command -v create-dmg >/dev/null || { echo "create-dmg is required. Install it with: brew install create-dmg" >&2; exit 1; }
 	@mkdir -p '$(DIST_DIR)'
 	@codesign --deep --force --sign - --entitlements OpenDictation/OpenDictation.entitlements '$(APP_PATH)'
-	@rm -f '$(DIST_DIR)/OpenDictation-local.dmg'
+	@$(MAKE) package-dmg
+	@echo "Created $(DMG_PATH) with an ad hoc signature"
+
+# Must not depend on a build. The release workflow runs this on the signed app, and a rebuild would drop the signature.
+package-dmg:
+	@command -v create-dmg >/dev/null || { echo "create-dmg is required. Install it with: brew install create-dmg" >&2; exit 1; }
+	@rm -f '$(DMG_PATH)'
 	@create-dmg \
 		--volname 'Open Dictation' \
 		--volicon 'OpenDictation/Resources/DMG/VolumeIcon.icns' \
@@ -148,9 +135,8 @@ dmg: verify-release
 		--icon 'OpenDictation.app' 100 200 \
 		--hide-extension 'OpenDictation.app' \
 		--app-drop-link 350 200 \
-		'$(DIST_DIR)/OpenDictation-local.dmg' \
+		'$(DMG_PATH)' \
 		'$(APP_PATH)'
-	@echo "Created $(DIST_DIR)/OpenDictation-local.dmg with an ad hoc signature"
 
 lsp: generate
 	@command -v xcode-build-server >/dev/null || { echo "xcode-build-server is required. Install it with: brew install xcode-build-server" >&2; exit 1; }
@@ -181,7 +167,7 @@ help:
 	@echo '  test           Run the macOS unit tests'
 	@echo '  lint           Run SwiftLint in strict mode'
 	@echo '  release        Make a clean unsigned release build in build/'
-	@echo '  verify-release Check the app executable, framework, and bundled models'
+	@echo '  verify-release Check the app version, executable, framework, and bundled models'
 	@echo '  ci             Run lint, tests, and release verification'
 	@echo '  dmg            Create a local ad hoc signed DMG in dist/'
 	@echo '  clean-all      Remove generated builds and downloaded dependencies'

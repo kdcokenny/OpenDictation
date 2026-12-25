@@ -173,19 +173,7 @@ jobs:
       - name: Create DMG
         run: |
           set -euo pipefail
-          rm -f "$DMG_PATH"
-          create-dmg \
-            --volname 'Open Dictation' \
-            --volicon 'OpenDictation/Resources/DMG/VolumeIcon.icns' \
-            --background 'OpenDictation/Resources/DMG/background.tiff' \
-            --window-pos 200 120 \
-            --window-size 500 400 \
-            --icon-size 70 \
-            --icon 'OpenDictation.app' 100 200 \
-            --hide-extension 'OpenDictation.app' \
-            --app-drop-link 350 200 \
-            "$DMG_PATH" \
-            "$APP_PATH"
+          make package-dmg APP_PATH="$APP_PATH" DMG_PATH="$DMG_PATH"
           test -s "$DMG_PATH"
 
       - name: Sign and notarize DMG
