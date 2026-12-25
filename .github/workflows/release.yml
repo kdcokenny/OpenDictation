@@ -113,8 +113,7 @@ jobs:
         run: |
           make verify-release \
             RELEASE_VERSION='${{ steps.release.outputs.version }}' \
-            BUILD_NUMBER="$GITHUB_RUN_NUMBER" \
-            'XCODEBUILD_FLAGS=CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='
+            BUILD_NUMBER="$GITHUB_RUN_NUMBER"
 
       - name: Sign app with Developer ID
         if: steps.developer-id.outputs.enabled == 'true'
@@ -173,23 +172,10 @@ jobs:
       - name: Create DMG
         run: |
           set -euo pipefail
-          rm -f "$DMG_PATH"
-          create-dmg \
-            --volname 'Open Dictation' \
-            --volicon 'OpenDictation/Resources/DMG/VolumeIcon.icns' \
-            --background 'OpenDictation/Resources/DMG/background.tiff' \
-            --window-pos 200 120 \
-            --window-size 500 400 \
-            --icon-size 70 \
-            --icon 'OpenDictation.app' 100 200 \
-            --hide-extension 'OpenDictation.app' \
-            --app-drop-link 350 200 \
-            "$DMG_PATH" \
-            "$APP_PATH"
+          make package-dmg APP_PATH="$APP_PATH" DMG_PATH="$DMG_PATH"
           test -s "$DMG_PATH"
 
       - name: Sign and notarize DMG
-        id: distribution
         if: steps.developer-id.outputs.enabled == 'true'
         env:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
@@ -208,12 +194,6 @@ jobs:
             --wait
           xcrun stapler staple "$DMG_PATH"
           xcrun stapler validate "$DMG_PATH"
-          echo "status=Developer ID signed and notarized" >> "$GITHUB_OUTPUT"
-
-      - name: Record ad hoc distribution status
-        id: ad-hoc-distribution
-        if: steps.developer-id.outputs.enabled == 'false'
-        run: echo "status=Ad hoc signed and not notarized" >> "$GITHUB_OUTPUT"
 
       - name: Sign update with Sparkle
         id: sparkle
@@ -228,10 +208,7 @@ jobs:
             exit 1
           fi
 
-          key_path="$RUNNER_TEMP/sparkle-private-key"
-          trap 'rm -f "$key_path"' EXIT
-          printf '%s' "$SPARKLE_PRIVATE_KEY" > "$key_path"
-          signature="$("$sign_update" -p --ed-key-file "$key_path" "$DMG_PATH")"
+          signature="$(printf '%s' "$SPARKLE_PRIVATE_KEY" | "$sign_update" -p --ed-key-file - "$DMG_PATH")"
           if [[ -z "$signature" ]]; then
             echo "Sparkle did not return an EdDSA signature" >&2
             exit 1
@@ -249,7 +226,7 @@ jobs:
           draft: true
           prerelease: ${{ steps.release.outputs.prerelease }}
           body: |
-            Distribution status: ${{ steps.distribution.outputs.status || steps.ad-hoc-distribution.outputs.status }}.
+            Distribution status: ${{ steps.developer-id.outputs.enabled == 'true' && 'Developer ID signed and notarized' || 'Ad hoc signed and not notarized' }}.
 
             The DMG has a valid Sparkle EdDSA signature. Builds marked as ad hoc signed are not notarized and will not pass normal Gatekeeper distribution checks.
 

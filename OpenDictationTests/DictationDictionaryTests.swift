@@ -9,7 +9,7 @@ final class DictationDictionaryTests: XCTestCase {
         ])
 
         XCTAssertEqual(
-            dictionary.apply(to: "Try open ai, then open airway."),
+            try dictionary.apply(to: "Try open ai, then open airway."),
             "Try OpenAI, then open airway."
         )
     }
@@ -20,7 +20,7 @@ final class DictationDictionaryTests: XCTestCase {
             .init(source: "New York", replacement: "NYC")
         ])
 
-        XCTAssertEqual(dictionary.apply(to: "New York and New"), "NYC and Old")
+        XCTAssertEqual(try dictionary.apply(to: "New York and New"), "NYC and Old")
     }
 
     func testReplacementsDoNotCascade() throws {
@@ -29,7 +29,7 @@ final class DictationDictionaryTests: XCTestCase {
             .init(source: "beta", replacement: "gamma")
         ])
 
-        XCTAssertEqual(dictionary.apply(to: "alpha beta"), "beta gamma")
+        XCTAssertEqual(try dictionary.apply(to: "alpha beta"), "beta gamma")
     }
 
     func testReplacementTreatsDollarSignLiterally() throws {
@@ -37,7 +37,7 @@ final class DictationDictionaryTests: XCTestCase {
             .init(source: "price", replacement: "$5")
         ])
 
-        XCTAssertEqual(dictionary.apply(to: "The price changed."), "The $5 changed.")
+        XCTAssertEqual(try dictionary.apply(to: "The price changed."), "The $5 changed.")
     }
 
     func testReplacementSupportsUnicodeBoundaries() throws {
@@ -46,8 +46,8 @@ final class DictationDictionaryTests: XCTestCase {
         ])
 
         XCTAssertEqual(
-            dictionary.apply(to: "A café, not cafés."),
-            "A Café du Monde, not cafés."
+            try dictionary.apply(to: "A café, not caféé or écafé."),
+            "A Café du Monde, not caféé or écafé."
         )
     }
 
@@ -57,7 +57,7 @@ final class DictationDictionaryTests: XCTestCase {
         ])
 
         XCTAssertEqual(
-            dictionary.apply(to: "C++ and C++17"),
+            try dictionary.apply(to: "C++ and C++17"),
             "cplusplus and C++17"
         )
     }
@@ -71,7 +71,7 @@ final class DictationDictionaryTests: XCTestCase {
         }
     }
 
-    func testEmptyReplacementFailsValidation() {
+    func testEmptyReplacementSourceFailsValidation() {
         XCTAssertThrowsError(try DictationDictionary(replacements: [
             .init(source: "", replacement: "OpenAI")
         ])) {
@@ -132,9 +132,20 @@ final class DictationDictionaryTests: XCTestCase {
         let dictionary = try DictationDictionary(vocabulary: ["Parakeet", "María"])
         try dictionary.save()
 
-        let prompt = try XCTUnwrap(ContextProfile.prose.whisperPrompt)
+        let prompt = try ContextProfile.prose.whisperPrompt
 
         XCTAssertTrue(prompt.contains("Vocabulary: Parakeet, María."))
+    }
+
+    func testContextPromptFailsWhenStoredDictionaryIsCorrupt() {
+        let defaults = UserDefaults.standard
+        let previousValue = defaults.object(forKey: DictationDictionary.storageKey)
+        defer { defaults.set(previousValue, forKey: DictationDictionary.storageKey) }
+        defaults.set(Data("not-json".utf8), forKey: DictationDictionary.storageKey)
+
+        XCTAssertThrowsError(try ContextProfile.prose.whisperPrompt) {
+            XCTAssertTrue($0 is DictationDictionary.StorageError)
+        }
     }
 
     @MainActor
@@ -159,9 +170,13 @@ final class DictationDictionaryTests: XCTestCase {
         let terms = (1...60).map { "term\($0)" }
         let dictionary = try DictationDictionary(vocabulary: terms)
 
-        let promptTerms = try XCTUnwrap(dictionary.promptVocabulary)
-            .components(separatedBy: ", ")
-        XCTAssertEqual(promptTerms.count, 50)
-        XCTAssertLessThanOrEqual(try XCTUnwrap(dictionary.promptVocabulary).count, 500)
+        XCTAssertEqual(dictionary.promptVocabulary, terms.prefix(50).joined(separator: ", "))
+    }
+
+    func testPromptVocabularyIsCappedByCharacterCount() throws {
+        let terms = ["a", "b", "c", "d"].map { String(repeating: $0, count: 150) }
+        let dictionary = try DictationDictionary(vocabulary: terms)
+
+        XCTAssertEqual(dictionary.promptVocabulary, terms.prefix(3).joined(separator: ", "))
     }
 }

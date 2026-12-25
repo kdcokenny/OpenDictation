@@ -65,11 +65,11 @@ private struct RecentDictationRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: entry.context.category.sfSymbol)
+                Image(systemName: entry.context.sfSymbol)
                     .foregroundColor(.secondary)
                     .frame(width: 18)
 
-                Text(entry.context.category.displayName)
+                Text(entry.context.displayName)
                     .font(.subheadline)
                     .fontWeight(.medium)
 
@@ -97,7 +97,7 @@ private struct RecentDictationRow: View {
 
             HStack {
                 Button {
-                    history.copyTranscript(id: entry.id)
+                    if !history.copyTranscript(id: entry.id) { NSSound.beep() }
                 } label: {
                     Label("Copy", systemImage: "doc.on.doc")
                 }
@@ -121,7 +121,7 @@ private struct RecentDictationRow: View {
 
     @ViewBuilder
     private var statusView: some View {
-        if isRetrying {
+        if entry.transcriptionStatus == .retrying {
             HStack(spacing: 6) {
                 ProgressView()
                     .controlSize(.small)
@@ -138,21 +138,11 @@ private struct RecentDictationRow: View {
     }
 
     private var hasTranscript: Bool {
-        entry.transcript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-    }
-
-    private var isRetrying: Bool {
-        if case .retrying = entry.transcriptionStatus {
-            return true
-        }
-        return false
+        entry.transcript != nil
     }
 
     private var summaryText: String {
-        if let transcript = entry.transcript,
-           !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return transcript
-        }
+        if let transcript = entry.transcript { return transcript }
 
         switch entry.transcriptionStatus {
         case .pending:
@@ -191,8 +181,8 @@ private struct RecentDictationRow: View {
             return "Inserted"
         case .copiedOnly:
             return "Copied"
-        case .failed:
-            return "Delivery Failed"
+        case .failed(let message):
+            return message
         }
     }
 

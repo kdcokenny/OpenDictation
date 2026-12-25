@@ -101,7 +101,7 @@ struct DictationDictionary: Equatable, Sendable {
     }
 
     /// Applies every replacement once against the original transcript.
-    func apply(to text: String) -> String {
+    func apply(to text: String) throws -> String {
         guard !replacements.isEmpty else {
             return text
         }
@@ -114,13 +114,7 @@ struct DictationDictionary: Equatable, Sendable {
         }
         let pattern = alternatives.map { "(\($0))" }.joined(separator: "|")
 
-        guard let expression = try? NSRegularExpression(
-            pattern: pattern,
-            options: .caseInsensitive
-        ) else {
-            assertionFailure("Dictionary replacement pattern is invalid")
-            return text
-        }
+        let expression = try NSRegularExpression(pattern: pattern, options: .caseInsensitive)
 
         let mutableText = NSMutableString(string: text)
         let matches = expression.matches(
@@ -129,16 +123,9 @@ struct DictationDictionary: Equatable, Sendable {
         )
 
         for match in matches.reversed() {
-            guard let replacementIndex = (1...ordered.count).first(where: {
-                match.range(at: $0).location != NSNotFound
-            }) else {
-                continue
-            }
-
-            mutableText.replaceCharacters(
-                in: match.range,
-                with: ordered[replacementIndex - 1].replacement
-            )
+            // Each source is one capture group, so every match fills exactly one of them.
+            let index = ordered.indices.first { match.range(at: $0 + 1).location != NSNotFound }!
+            mutableText.replaceCharacters(in: match.range, with: ordered[index].replacement)
         }
 
         return mutableText as String
