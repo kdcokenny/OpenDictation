@@ -76,10 +76,6 @@ final class DictationHistoryService: ObservableObject {
     private let writePasteboardString: (NSPasteboard, String) -> Bool
     private var pruneTask: Task<Void, Never>?
 
-    private struct SavedPasteboardContents {
-        let items: [[NSPasteboard.PasteboardType: Data]]
-    }
-
     init(
         fileManager: FileManager = .default,
         cacheDirectory: URL? = nil,
@@ -214,14 +210,14 @@ final class DictationHistoryService: ObservableObject {
             return false
         }
 
-        let savedContents = savePasteboardContents(pasteboard)
+        let snapshot = PasteboardSnapshot(of: pasteboard)
         let changeCount = pasteboard.clearContents()
         guard writePasteboardString(pasteboard, text),
               pasteboard.string(forType: .string) == text else {
             logger.warning("Failed to copy transcript")
             // A newer change count means another app wrote to the clipboard. Leave its contents.
-            if pasteboard.changeCount == changeCount {
-                restorePasteboardContents(savedContents, to: pasteboard)
+            if pasteboard.changeCount == changeCount, !snapshot.restore(to: pasteboard) {
+                logger.error("Failed to restore clipboard contents")
             }
             return false
         }
@@ -312,45 +308,6 @@ final class DictationHistoryService: ObservableObject {
             try fileManager.removeItem(at: audioURL)
         } catch {
             logger.warning("Failed to delete recent audio: \(error.localizedDescription)")
-        }
-    }
-
-    private func savePasteboardContents(_ pasteboard: NSPasteboard) -> SavedPasteboardContents {
-        var items: [[NSPasteboard.PasteboardType: Data]] = []
-
-        for item in pasteboard.pasteboardItems ?? [] {
-            var itemData: [NSPasteboard.PasteboardType: Data] = [:]
-            for type in item.types {
-                if let data = item.data(forType: type) {
-                    itemData[type] = data
-                }
-            }
-            if !itemData.isEmpty {
-                items.append(itemData)
-            }
-        }
-
-        return SavedPasteboardContents(items: items)
-    }
-
-    private func restorePasteboardContents(
-        _ saved: SavedPasteboardContents,
-        to pasteboard: NSPasteboard
-    ) {
-        pasteboard.clearContents()
-
-        guard !saved.items.isEmpty else { return }
-
-        let pasteboardItems = saved.items.map { itemData in
-            let item = NSPasteboardItem()
-            for (type, data) in itemData {
-                item.setData(data, forType: type)
-            }
-            return item
-        }
-
-        if !pasteboard.writeObjects(pasteboardItems) {
-            logger.warning("Failed to restore clipboard after Recent copy failure.")
         }
     }
 

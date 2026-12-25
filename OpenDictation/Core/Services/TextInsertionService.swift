@@ -36,15 +36,10 @@ final class TextInsertionService {
     /// What to put back after a successful paste. `changeCount` is the pasteboard generation
     /// written by this service. Any later write belongs to the user or another app, even when
     /// it contains the same text.
-    private var pendingRestore: (contents: SavedPasteboardContents, changeCount: Int)?
+    private var pendingRestore: (snapshot: PasteboardSnapshot, changeCount: Int)?
 
     /// Restores the clipboard once the target app has had time to read the paste.
     private var clipboardRestoreTask: Task<Void, Never>?
-    
-    /// Saved pasteboard contents for restoration
-    private struct SavedPasteboardContents {
-        let items: [[NSPasteboard.PasteboardType: Data]]
-    }
     
     // MARK: - Lifecycle
     
@@ -71,7 +66,7 @@ final class TextInsertionService {
         let pasteboard = NSPasteboard.general
         
         let canPaste = accessibilityChecker.isAccessibilityGranted
-        let savedContents = savePasteboardContents(pasteboard)
+        let snapshot = PasteboardSnapshot(of: pasteboard)
         let insertedChangeCount: Int
 
         switch writeAndVerifyText(text, to: pasteboard) {
@@ -80,7 +75,7 @@ final class TextInsertionService {
         case .ownershipChanged:
             return .failed("Clipboard changed before paste. Try again.")
         case .failed(let changeCount):
-            restorePasteboardContents(savedContents, to: pasteboard, ifUnchangedSince: changeCount)
+            restore(snapshot, to: pasteboard, ifUnchangedSince: changeCount)
             return .failed(canPaste ? "Failed to verify clipboard content." : "Failed to copy text to clipboard.")
         }
 
@@ -91,13 +86,13 @@ final class TextInsertionService {
 
         guard simulatePaste() else {
             logger.error("Failed to simulate paste")
-            restorePasteboardContents(savedContents, to: pasteboard, ifUnchangedSince: insertedChangeCount)
+            restore(snapshot, to: pasteboard, ifUnchangedSince: insertedChangeCount)
             return .failed("Failed to simulate paste.")
         }
 
         // Keep the generation returned by our write. Reading it again here could
         // mistake another app's copy for our own and restore over that newer data.
-        pendingRestore = (savedContents, insertedChangeCount)
+        pendingRestore = (snapshot, insertedChangeCount)
         scheduleClipboardRestore()
         return .inserted
     }
@@ -113,16 +108,7 @@ final class TextInsertionService {
         guard let pending = pendingRestore else { return }
         pendingRestore = nil
 
-        let pasteboard = NSPasteboard.general
-        
-        // changeCount identifies writes, so copying identical text still protects the
-        // user's newer clipboard contents from restoration.
-        if pasteboard.changeCount == pending.changeCount {
-            restorePasteboardContents(pending.contents, to: pasteboard)
-            logger.debug("Clipboard restored after paste")
-        } else {
-            logger.debug("Clipboard changed since paste, skipping restore")
-        }
+        restore(pending.snapshot, to: .general, ifUnchangedSince: pending.changeCount)
     }
     
     // MARK: - Private Helpers
@@ -141,63 +127,22 @@ final class TextInsertionService {
         }
     }
     
-    /// Saves all pasteboard contents for later restoration.
-    ///
-    /// Captures all types and data from all pasteboard items to ensure
-    /// non-text content (images, URLs, files) is preserved.
-    private func savePasteboardContents(_ pasteboard: NSPasteboard) -> SavedPasteboardContents {
-        var items: [[NSPasteboard.PasteboardType: Data]] = []
-        
-        for item in pasteboard.pasteboardItems ?? [] {
-            var itemData: [NSPasteboard.PasteboardType: Data] = [:]
-            for type in item.types {
-                if let data = item.data(forType: type) {
-                    itemData[type] = data
-                }
-            }
-            if !itemData.isEmpty {
-                items.append(itemData)
-            }
-        }
-        
-        return SavedPasteboardContents(items: items)
-    }
-    
-    /// Restores previously saved pasteboard contents.
-    ///
-    /// Writes back all saved types and data to preserve the user's
-    /// original clipboard content.
-    private func restorePasteboardContents(_ saved: SavedPasteboardContents, to pasteboard: NSPasteboard) {
-        pasteboard.clearContents()
-        
-        if saved.items.isEmpty {
-            // Original clipboard was empty
-            logger.debug("Clipboard cleared (restored to empty)")
-            return
-        }
-        
-        // Create pasteboard items for each saved item
-        var pasteboardItems: [NSPasteboardItem] = []
-        for itemData in saved.items {
-            let item = NSPasteboardItem()
-            for (type, data) in itemData {
-                item.setData(data, forType: type)
-            }
-            pasteboardItems.append(item)
-        }
-        
-        if !pasteboard.writeObjects(pasteboardItems) {
-            logger.warning("Failed to restore clipboard contents.")
-        }
-    }
-    
-    private func restorePasteboardContents(
-        _ saved: SavedPasteboardContents,
+    /// changeCount identifies writes, so copying identical text still protects the
+    /// user's newer clipboard contents from restoration.
+    private func restore(
+        _ snapshot: PasteboardSnapshot,
         to pasteboard: NSPasteboard,
         ifUnchangedSince changeCount: Int
     ) {
-        guard pasteboard.changeCount == changeCount else { return }
-        restorePasteboardContents(saved, to: pasteboard)
+        guard pasteboard.changeCount == changeCount else {
+            logger.debug("Clipboard changed since our write, skipping restore")
+            return
+        }
+        guard snapshot.restore(to: pasteboard) else {
+            logger.error("Failed to restore clipboard contents")
+            return
+        }
+        logger.debug("Clipboard restored")
     }
 
     /// Simulates pressing Cmd+V to paste with explicit key events.
