@@ -224,8 +224,8 @@ final class DictationStateMachineTests: XCTestCase {
         var stoppedSessionIDs: [UUID] = []
         sut.onStopRecording = { stoppedSessionIDs.append($0) }
 
-        sut.send(.stopRecording(context: .code))
-        sut.send(.stopRecording(context: .prose))
+        sut.send(.hotkeyPressed(context: .code))
+        sut.send(.hotkeyPressed(context: .prose))
 
         XCTAssertEqual(stoppedSessionIDs, [sessionID])
         XCTAssertEqual(sut.currentContext, .code)

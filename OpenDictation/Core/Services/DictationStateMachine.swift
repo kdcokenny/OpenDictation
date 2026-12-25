@@ -22,7 +22,6 @@ enum DictationState: Equatable {
 /// Events that trigger state transitions.
 enum DictationEvent {
     case hotkeyPressed(context: ContextProfile)
-    case stopRecording(context: ContextProfile)
     case transcriptionStarted(sessionID: UUID)
     case transcriptionCompleted(sessionID: UUID, text: String)
     case transcriptionFailed(sessionID: UUID, error: String)
@@ -31,7 +30,7 @@ enum DictationEvent {
     case forceReset  // System-level interruption (display changes, sleep, etc.) - bypasses normal flow
 }
 
-/// Manages dictation state transitions with observable state for UI binding.
+/// Moves one dictation at a time through its states and calls back for the work each step needs.
 ///
 /// State transitions:
 /// - `idle` → `recording` (hotkey)
@@ -42,7 +41,7 @@ enum DictationEvent {
 /// - `processing` → `cancelled` (escape)
 /// - `success`/`error`/`empty`/`cancelled` → `idle` (dismiss completed)
 /// - `*` → `idle` (force reset - for system interruptions)
-final class DictationStateMachine: ObservableObject {
+final class DictationStateMachine {
     
     // MARK: - Logger
     
@@ -59,7 +58,7 @@ final class DictationStateMachine: ObservableObject {
     private(set) var isStopRequested = false
     
     /// The context profile captured at hotkey press (persists across states)
-    var currentContext: ContextProfile = .prose
+    private(set) var currentContext: ContextProfile = .prose
     
     // MARK: - Callbacks
     
@@ -103,9 +102,6 @@ final class DictationStateMachine: ObservableObject {
         case (.recording, .hotkeyPressed(let context)):
             requestStop(context: context)
             
-        case (.recording, .stopRecording(let context)):
-            requestStop(context: context)
-            
         case (.recording, .transcriptionStarted(let sessionID))
             where sessionID == activeSessionID:
             // Transcription has started, show processing state
@@ -113,11 +109,12 @@ final class DictationStateMachine: ObservableObject {
             
         case (.recording, .transcriptionCompleted(let sessionID, let text))
             where sessionID == activeSessionID:
-            handleTranscriptionResult(.success(text))
+            deliverTranscription(text)
             
         case (.recording, .transcriptionFailed(let sessionID, let error))
             where sessionID == activeSessionID:
-            handleTranscriptionResult(.failure(error))
+            state = .error(message: error)
+            onHidePanel?()
             
         case (.recording, .escapePressed):
             state = .cancelled
@@ -129,11 +126,12 @@ final class DictationStateMachine: ObservableObject {
         // MARK: From Processing
         case (.processing, .transcriptionCompleted(let sessionID, let text))
             where sessionID == activeSessionID:
-            handleTranscriptionResult(.success(text))
+            deliverTranscription(text)
             
         case (.processing, .transcriptionFailed(let sessionID, let error))
             where sessionID == activeSessionID:
-            handleTranscriptionResult(.failure(error))
+            state = .error(message: error)
+            onHidePanel?()
             
         case (.processing, .escapePressed):
             state = .cancelled
@@ -159,7 +157,6 @@ final class DictationStateMachine: ObservableObject {
             state = .idle
             activeSessionID = nil
             isStopRequested = false
-            logger.info("State machine force reset from \(String(describing: previousState))")
             
         // MARK: Invalid Transitions (Ignored)
         default:
@@ -174,43 +171,30 @@ final class DictationStateMachine: ObservableObject {
     
     // MARK: - Private Helpers
     
-    private enum TranscriptionResult {
-        case success(String)
-        case failure(String)
-    }
-
     private func requestStop(context: ContextProfile) {
         guard !isStopRequested, let sessionID = activeSessionID else { return }
 
-        // Capture the context where dictation ended. App activation updates remain valid
-        // until this point, then the transcription uses this final value.
+        // The transcription uses the app that is in front when dictation ends.
         currentContext = context
         isStopRequested = true
 
         onStopRecording?(sessionID)
     }
     
-    private func handleTranscriptionResult(_ result: TranscriptionResult) {
-        switch result {
-        case .success(let text):
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                state = .empty
-                // Empty result - shake animation, no text insertion
-            } else {
-                let deliveryResult = onInsertText?(trimmed) ?? .failed("Text delivery unavailable.")
-                switch deliveryResult {
-                case .inserted:
-                    state = .success
-                case .copiedOnly:
-                    state = .copiedToClipboard
-                case .failed(let message):
-                    state = .error(message: message)
-                }
+    private func deliverTranscription(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            state = .empty
+            // Empty result - shake animation, no text insertion
+        } else {
+            switch onInsertText?(trimmed) ?? .failed("Text delivery unavailable.") {
+            case .inserted:
+                state = .success
+            case .copiedOnly:
+                state = .copiedToClipboard
+            case .failed(let message):
+                state = .error(message: message)
             }
-            
-        case .failure(let error):
-            state = .error(message: error)
         }
         
         // Panel handles its own dismiss animation based on state

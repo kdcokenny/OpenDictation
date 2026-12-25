@@ -301,8 +301,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             .store(in: &cancellables)
         
-        // Observe app activation to update context in real-time during recording
-        // Single source of truth: state machine holds the context, panel displays it
+        // Keep the panel's icon in step with the front app while recording.
+        // The state machine captures the context itself when dictation stops.
         appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
@@ -313,12 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                       self.stateMachine.state == .recording,
                       !self.stateMachine.isStopRequested else { return }
 
-                // Update state machine (source of truth)
-                let context = ContextDetector.detect()
-                self.stateMachine.currentContext = context
-
-                // Sync to panel display
-                self.notchPanel?.setContext(context)
+                self.notchPanel?.setContext(ContextDetector.detect())
             }
         }
         
