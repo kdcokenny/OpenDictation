@@ -5,15 +5,12 @@ import os.log
 
 /// Singleton service that monitors for Escape key presses globally using a CGEvent tap.
 ///
-/// This service lives for the entire app lifetime and is NOT tied to the
-/// NotchOverlayPanel lifecycle. This uses a low-level CGEvent tap which allows
-/// consuming events globally, preventing them from leaking to other applications.
+/// Kept separate from NotchOverlayPanel, which is destroyed and rebuilt on display changes.
+/// Consumes a handled Escape so other apps do not receive it.
 ///
 /// Pattern: CGEvent tap (ghostty, Rectangle, alt-tab-macos pattern)
 @MainActor
 final class EscapeKeyMonitor {
-    
-    // MARK: - Singleton
     
     static let shared = EscapeKeyMonitor()
     
@@ -67,13 +64,11 @@ final class EscapeKeyMonitor {
         runLoopSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         
-        // Enable the tap
         CGEvent.tapEnable(tap: tap, enable: true)
         
         logger.debug("Escape key monitoring started (CGEvent tap)")
     }
     
-    /// Stops monitoring for Escape key presses.
     func stop() {
         if let source = runLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
@@ -118,7 +113,6 @@ final class EscapeKeyMonitor {
             return Unmanaged.passUnretained(cgEvent)
         }
         
-        // Check if we should handle this escape (delegated to AppDelegate)
         let modifiers = NSEvent.ModifierFlags(rawValue: UInt(cgEvent.flags.rawValue))
         guard monitor.shouldHandleEscape?(modifiers) == true else {
             return Unmanaged.passUnretained(cgEvent)

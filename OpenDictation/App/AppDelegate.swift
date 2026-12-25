@@ -7,11 +7,7 @@ import os.log
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
-    // MARK: - Logger
-    
     private let logger = Logger.app(category: "AppDelegate")
-    
-    // MARK: - Constants
     
     private enum Timing {
         /// Delay before playing start sound (after volume duck begins)
@@ -60,19 +56,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
-        // MARK: - Accessibility Permission Check
         // Begin the accessibility check before setup. The escape monitor subscribes
         // to permission changes and starts as soon as the event tap can be created.
         permissionsManager.checkAccessibilityOnLaunch()
         
-        // MARK: - App Setup
         setupStatusItem()
         setupServices()
         setupEscapeKeyMonitor()
         setupStateMachine()
         setupLocalTranscription()
         
-        // Observe screen configuration changes to rebuild the UI if needed
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(rebuildNotchUI),
@@ -80,7 +73,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             object: nil
         )
         
-        // Perform initial UI setup
         rebuildNotchUI()
         
         // Initialize updater (starts automatic update checks)
@@ -111,7 +103,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         
         let menu = NSMenu()
         
-        // Debug submenu (only in DEBUG builds)
         #if DEBUG
         let debugMenu = NSMenu(title: "Debug")
         
@@ -144,17 +135,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         dictationHistoryService = DictationHistoryService.shared
         audioFeedbackService = AudioFeedbackService()
         
-        // Start listening for permission changes (via DistributedNotificationCenter)
         permissionsManager.startObserving()
     }
     
-    /// Sets up the singleton escape key monitor.
     /// This monitor lives for the entire app lifetime and is separate from panel lifecycle.
-    /// Pattern from NotchDrop's EventMonitors singleton.
     private func setupEscapeKeyMonitor() {
         let monitor = EscapeKeyMonitor.shared
         
-        // Wire escape key to state machine
         monitor.onEscapePressed = { [weak self] in
             self?.stateMachine.send(.escapePressed)
         }
@@ -188,14 +175,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     
-    /// Sets up local transcription on first launch.
-    /// Copies bundled model to Application Support and checks for auto-upgrade.
+    /// Prepares local transcription at every launch: installs the bundled model if needed,
+    /// checks for a model upgrade and prewarms the selected engine.
     private func setupLocalTranscription() {
         Task {
-            // Copy bundled model if this is first launch
             await ModelManager.shared.setupBundledModelIfNeeded()
             
-            // Validate current mode
             if let error = await TranscriptionCoordinator.shared.validateCurrentMode() {
                 self.logger.warning("Transcription mode issue: \(error)")
             }
@@ -203,7 +188,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Warm the installed model first. An upgrade download can take minutes.
             await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
 
-            // Preserve Whisper's existing upgrade policy only when Whisper is selected.
             if TranscriptionCoordinator.shared.currentMode == .local,
                (try? TranscriptionCoordinator.shared.selectedLocalEngine()) == .whisper {
                 await ModelManager.shared.checkAndUpgradeIfNeeded()
@@ -213,7 +197,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     
     private func setupStateMachine() {
-        // Wire up audio level for real-time waveform visualization
         recordingService.$audioLevel
             .sink { [weak self] level in
                 self?.notchPanel?.setAudioLevel(level)
@@ -236,7 +219,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         
-        // Wire up state machine callbacks
         stateMachine.onShowPanel = { [weak self] _ in
             guard let self = self else { return }
             
@@ -254,7 +236,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             
             // Show panel if available (non-notch Macs get audio feedback only)
-            // Pass captured context to the panel for icon display
             self.notchPanel?.setContext(self.stateMachine.currentContext)
             self.notchPanel?.show()
         }
@@ -294,8 +275,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.cancelSessionWork(sessionID: sessionID)
         }
         
-        // MARK: Recording callbacks
-        
         stateMachine.onStartRecording = { [weak self] sessionID in
             Task { @MainActor [weak self] in
                 let validationError = await TranscriptionCoordinator.shared.validateCurrentMode()
@@ -325,7 +304,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
             self.recordingSessionID = nil
             
-            // Stop recording and get audio URL
             let audioURL: URL
             do {
                 guard let recordedURL = try self.recordingService.stopRecording() else {
@@ -346,13 +324,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             )
             self.currentHistoryEntryID = historyEntryID
 
-            // Notify that transcription has started (shows processing state)
-            // Brief delay to allow UI to update
             DispatchQueue.main.asyncAfter(deadline: .now() + Timing.transcriptionStartedDelay) { [weak self] in
                 self?.stateMachine.send(.transcriptionStarted(sessionID: sessionID))
             }
             
-            // Start transcription task
             let task = Task { [weak self] in
                 defer {
                     self?.finishTranscriptionWork(sessionID: sessionID, audioURL: audioURL)
@@ -361,7 +336,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 do {
                     let text = try await TranscriptionCoordinator.shared.transcribe(audioURL: audioURL, context: context)
                     
-                    // Check if task was cancelled
                     guard !Task.isCancelled else { return }
                     
                     guard let self, self.stateMachine.activeSessionID == sessionID else { return }
@@ -373,7 +347,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.stateMachine.send(.transcriptionCompleted(sessionID: sessionID, text: text))
                     self.currentHistoryEntryID = nil
                 } catch {
-                    // Check if task was cancelled
                     guard !Task.isCancelled else { return }
                     
                     self?.logger.error("Transcription failed: \(error.localizedDescription)")
@@ -402,7 +375,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.stateMachine.send(.transcriptionFailed(sessionID: sessionID, error: error.localizedDescription))
         }
         
-        // Observe state changes to update panel visual state
         stateMachine.$state
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
@@ -519,8 +491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - Panel Callbacks
     
     /// Wires up notch panel callbacks to the state machine.
-    /// Extracted to a method so it can be re-called after panel recreation during screen changes.
-    /// Note: Escape key is handled by EscapeKeyMonitor singleton, not panel callbacks.
+    /// Call again whenever the panel is recreated, because its callbacks live on the instance.
     private func wireNotchPanelCallbacks() {
         notchPanel?.onDismissCompleted = { [weak self] in
             self?.stateMachine.send(.dismissCompleted)
@@ -669,7 +640,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             && !stateMachine.isStopRequested
     }
 
-    /// Plays a feedback sound and restores volume after a delay.
     private func playFeedbackAndRestoreVolume(
         sessionID: UUID?,
         _ playSound: (AudioFeedbackService) -> Void
@@ -701,7 +671,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         
         if activateIfVisible(settingsWindow) { return }
         
-        // Create settings window hosting SwiftUI SettingsView
         let settingsView = SettingsView()
         let hostingController = NSHostingController(rootView: settingsView)
         

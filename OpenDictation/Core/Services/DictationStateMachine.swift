@@ -2,13 +2,12 @@ import Foundation
 import Combine
 import os.log
 
-/// All possible states of the dictation flow.
 enum DictationState: Equatable {
     case idle
     case recording
     case processing
     case success
-    case copiedToClipboard  // Text copied but not inserted (not in text field)
+    case copiedToClipboard  // Accessibility permission missing: text copied, not pasted
     case error(message: String)
     case empty
     case cancelled
@@ -19,7 +18,6 @@ enum DictationState: Equatable {
     }
 }
 
-/// Events that trigger state transitions.
 enum DictationEvent {
     case hotkeyPressed(context: ContextProfile)
     case transcriptionStarted(sessionID: UUID)
@@ -35,15 +33,13 @@ enum DictationEvent {
 /// State transitions:
 /// - `idle` → `recording` (hotkey)
 /// - `recording` → `processing` (stop recording, if slow transcription)
-/// - `recording` → `success`/`error`/`empty` (fast-path, <0.5s transcription)
+/// - `recording` → `success`/`copiedToClipboard`/`error`/`empty` (result arrives before `transcriptionStarted`)
 /// - `recording` → `cancelled` (escape)
-/// - `processing` → `success`/`error`/`empty` (transcription result)
+/// - `processing` → `success`/`copiedToClipboard`/`error`/`empty` (transcription result)
 /// - `processing` → `cancelled` (escape)
-/// - `success`/`error`/`empty`/`cancelled` → `idle` (dismiss completed)
+/// - `success`/`copiedToClipboard`/`error`/`empty`/`cancelled` → `idle` (dismiss completed)
 /// - `*` → `idle` (force reset - for system interruptions)
 final class DictationStateMachine {
-    
-    // MARK: - Logger
     
     private let logger = Logger.app(category: "StateMachine")
     
@@ -57,32 +53,26 @@ final class DictationStateMachine {
     /// Prevents repeated key events from stopping the same recording more than once.
     private(set) var isStopRequested = false
     
-    /// The context profile captured at hotkey press (persists across states)
     private(set) var currentContext: ContextProfile = .prose
     
     // MARK: - Callbacks
     
-    /// Called when recording should start
     var onStartRecording: ((UUID) -> Void)?
     
     /// Called when recording should stop and transcription begin
     var onStopRecording: ((UUID) -> Void)?
     
-    /// Called when the operation should be cancelled
     var onCancel: ((UUID) -> Void)?
     
-    /// Called when the panel should be shown
     var onShowPanel: ((UUID) -> Void)?
     
-    /// Called when the panel should be hidden
     var onHidePanel: (() -> Void)?
     
-    /// Called when text should be delivered to the user.
+    /// Delivers the text and reports whether it was pasted, only copied, or failed.
     var onInsertText: ((String) -> TextDeliveryResult)?
     
     // MARK: - Event Handling
     
-    /// Process an event and transition to the appropriate state.
     func send(_ event: DictationEvent) {
         let previousState = state
         
@@ -104,7 +94,6 @@ final class DictationStateMachine {
             
         case (.recording, .transcriptionStarted(let sessionID))
             where sessionID == activeSessionID:
-            // Transcription has started, show processing state
             state = .processing
             
         case (.recording, .transcriptionCompleted(let sessionID, let text))
@@ -152,7 +141,6 @@ final class DictationStateMachine {
             
         // MARK: Force Reset (System Interruptions)
         case (_, .forceReset):
-            // Emergency reset from ANY state (display changes, system sleep, etc.)
             // Bypasses normal state flow and callbacks
             state = .idle
             activeSessionID = nil
@@ -185,7 +173,6 @@ final class DictationStateMachine {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             state = .empty
-            // Empty result - shake animation, no text insertion
         } else {
             switch onInsertText?(trimmed) ?? .failed("Text delivery unavailable.") {
             case .inserted:

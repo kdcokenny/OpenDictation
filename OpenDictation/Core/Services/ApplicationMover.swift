@@ -15,13 +15,11 @@ final class ApplicationMover {
     /// - Returns: `true` if the moved copy is being launched and this one is about to quit.
     @MainActor
     static func checkAndOfferToMoveToApplications() -> Bool {
-        // Skip if already in Applications
         guard !isInApplicationsFolder() else {
             logger.debug("App is already in Applications folder")
             return false
         }
         
-        // Check if running from DMG or temporary location
         let runningFromDMG = isRunningFromDMG()
         let temporaryLocation = detectTemporaryLocation()
         
@@ -42,12 +40,10 @@ final class ApplicationMover {
         guard let bundlePath = Bundle.main.bundlePath as NSString? else { return false }
         let path = bundlePath as String
         
-        // Check system Applications
         if path.hasPrefix("/Applications/") {
             return true
         }
         
-        // Check user Applications
         let userApps = NSHomeDirectory() + "/Applications/"
         if path.hasPrefix(userApps) {
             return true
@@ -65,8 +61,6 @@ final class ApplicationMover {
         return values?.volumeIsReadOnly == true
     }
     
-    /// Detects if the app is running from a temporary location.
-    /// Returns the location type if detected, nil otherwise.
     private static func detectTemporaryLocation() -> String? {
         let bundlePath = Bundle.main.bundlePath
         let home = NSHomeDirectory()
@@ -108,15 +102,12 @@ final class ApplicationMover {
         let destinationPath = "/Applications/" + appName
         let fileManager = FileManager.default
         
-        // Check if app already exists at destination
         if fileManager.fileExists(atPath: destinationPath) {
-            // Check if the destination app is running
             if isAppRunningAtPath(destinationPath) {
                 showError("Open Dictation is already running from Applications. Please quit that instance first.")
                 return false
             }
             
-            // Offer to replace
             let replaceAlert = NSAlert()
             replaceAlert.alertStyle = .warning
             replaceAlert.messageText = "Replace Existing App?"
@@ -138,7 +129,6 @@ final class ApplicationMover {
             return false
         }
         
-        // Offer to relaunch
         offerRelaunch(newPath: destinationPath)
         return true
     }
@@ -163,7 +153,6 @@ final class ApplicationMover {
         }
     }
 
-    /// Checks if an app at the given path is currently running.
     private static func isAppRunningAtPath(_ path: String) -> Bool {
         let runningApps = NSWorkspace.shared.runningApplications
         return runningApps.contains { app in
@@ -201,7 +190,6 @@ final class ApplicationMover {
             Task { @MainActor in
                 if let error = error {
                     logger.error("Failed to relaunch: \(error.localizedDescription)")
-                    // Present error to user so they know what happened
                     showError(
                         "Failed to launch from new location. Please launch the app manually from Applications.",
                         title: "Relaunch Failed"
