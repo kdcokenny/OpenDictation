@@ -148,10 +148,6 @@ struct DictionarySettingsView: View {
     }
 
     private func makeDictionary() throws -> DictationDictionary {
-        let trimmedVocabulary = vocabularyText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let vocabulary = trimmedVocabulary.isEmpty
-            ? []
-            : trimmedVocabulary.components(separatedBy: .newlines)
         let replacements = replacementRows.map {
             DictationDictionary.Replacement(
                 source: $0.source,
@@ -159,9 +155,18 @@ struct DictionarySettingsView: View {
             )
         }
         return try DictationDictionary(
-            vocabulary: vocabulary,
+            vocabulary: Self.vocabularyEntries(in: vocabularyText),
             replacements: replacements
         )
+    }
+
+    /// Splits by character, so a Windows line ending is one separator. Blank lines stay as empty entries.
+    static func vocabularyEntries(in text: String) -> [String] {
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedText.isEmpty else { return [] }
+        return trimmedText
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map(String.init)
     }
 }
 
