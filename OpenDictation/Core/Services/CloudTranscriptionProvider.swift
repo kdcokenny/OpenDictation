@@ -46,47 +46,35 @@ enum TranscriptionError: Error, LocalizedError {
 ///
 /// Configuration is read from UserDefaults (baseURL, model, temperature, language)
 /// and Keychain (API key).
-actor CloudTranscriptionProvider: TranscriptionProvider {
+final class CloudTranscriptionProvider: TranscriptionProvider, Sendable {
 
     typealias UploadHandler = @Sendable (URLRequest, Data) async throws -> (Data, URLResponse)
     typealias APIKeyProvider = @Sendable () throws -> String?
     
     // MARK: - Singleton
     
-    static let shared = CloudTranscriptionProvider()
+    static let shared: CloudTranscriptionProvider = {
+        let session = makeSession()
+        return CloudTranscriptionProvider(
+            apiKeyProvider: { try KeychainService.shared.load(KeychainService.Key.apiKey) },
+            configurationProvider: { .load() },
+            uploadHandler: { request, body in try await session.upload(for: request, from: body) }
+        )
+    }()
     
     // MARK: - Logger
     
     private let logger = Logger.app(category: "CloudTranscriptionProvider")
 
-    private let session: URLSession
     private let apiKeyProvider: APIKeyProvider
-    private let uploadHandler: UploadHandler?
+    private let uploadHandler: UploadHandler
     private let configurationProvider: @Sendable () -> CloudTranscriptionConfiguration
-
-    private enum NetworkPolicy {
-        static let maxUploadAttempts = 2
-        static let retryDelayNanoseconds: UInt64 = 500_000_000
-    }
-
-    private init(
-        session: URLSession = CloudTranscriptionProvider.makeSession(),
-        apiKeyProvider: @escaping APIKeyProvider = {
-            try KeychainService.shared.load(KeychainService.Key.apiKey)
-        }
-    ) {
-        self.session = session
-        self.apiKeyProvider = apiKeyProvider
-        self.uploadHandler = nil
-        self.configurationProvider = { .load() }
-    }
 
     init(
         apiKeyProvider: @escaping APIKeyProvider,
         configurationProvider: @escaping @Sendable () -> CloudTranscriptionConfiguration,
         uploadHandler: @escaping UploadHandler
     ) {
-        self.session = CloudTranscriptionProvider.makeSession()
         self.apiKeyProvider = apiKeyProvider
         self.uploadHandler = uploadHandler
         self.configurationProvider = configurationProvider
@@ -108,7 +96,7 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
     /// Transcribes the audio file at the given URL.
     ///
     /// - Parameters:
-    ///   - audioURL: URL to the audio file (wav, m4a, mp3, etc.)
+    ///   - audioURL: URL to the recorded WAV file.
     ///   - context: The pre-captured context profile.
     /// - Returns: The transcribed text.
     /// - Throws: `TranscriptionError` if transcription fails.
@@ -116,7 +104,7 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
         try Task.checkCancellation()
         let configuration = configurationProvider()
         let url = try configuration.endpoint()
-        guard configuration.temperature.isFinite, (0...1).contains(configuration.temperature) else {
+        guard (0...1).contains(configuration.temperature) else {
             throw TranscriptionError.invalidConfiguration("Temperature must be between 0 and 1.")
         }
 
@@ -129,21 +117,19 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
             throw TranscriptionError.apiKeyMissing
         }
         
-        // Validate audio file exists
-        guard FileManager.default.fileExists(atPath: audioURL.path) else {
-            logger.error("Audio file not found: \(audioURL.path)")
+        let audioData: Data
+        do {
+            audioData = try Data(contentsOf: audioURL)
+        } catch {
+            logger.error("Failed to read audio file \(audioURL.path): \(error.localizedDescription)")
             throw TranscriptionError.audioFileNotFound
         }
-        
-        // Validate audio file is not empty
-        let fileAttributes = try? FileManager.default.attributesOfItem(atPath: audioURL.path)
-        let fileSize = fileAttributes?[.size] as? Int64 ?? 0
-        guard fileSize > 0 else {
+        guard !audioData.isEmpty else {
             logger.error("Audio file is empty: \(audioURL.path)")
             throw TranscriptionError.audioFileEmpty
         }
         
-        logger.info("Starting transcription for file: \(audioURL.lastPathComponent) (\(fileSize) bytes)")
+        logger.info("Starting transcription for file: \(audioURL.lastPathComponent) (\(audioData.count) bytes)")
         
         // Create multipart form data
         let boundary = "Boundary-\(UUID().uuidString)"
@@ -159,14 +145,6 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
         }
         
         // Build multipart body
-        let audioData: Data
-        do {
-            audioData = try Data(contentsOf: audioURL)
-        } catch {
-            logger.error("Failed to read audio file: \(error.localizedDescription)")
-            throw TranscriptionError.audioFileNotFound
-        }
-        
         let body = try buildMultipartBody(
             boundary: boundary,
             audioData: audioData,
@@ -179,10 +157,8 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await uploadWithRetry(request: request, body: body)
-        } catch is CancellationError {
-            throw CancellationError()
         } catch {
-            if isCancellation(error) {
+            if Task.isCancelled || isCancellation(error) {
                 throw CancellationError()
             }
             throw mapNetworkError(error)
@@ -210,7 +186,6 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
             throw TranscriptionError.invalidResponse
         }
         
-        try Task.checkCancellation()
         logger.info("Cloud transcription completed")
         
         // Clean and return text
@@ -220,48 +195,19 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
     // MARK: - Upload Retry
 
     private func uploadWithRetry(request: URLRequest, body: Data) async throws -> (Data, URLResponse) {
-        var lastError: Error?
-
-        for attempt in 1...NetworkPolicy.maxUploadAttempts {
-            do {
-                return try await upload(request: request, body: body)
-            } catch {
-                if Task.isCancelled || isCancellation(error) {
-                    throw CancellationError()
-                }
-
-                lastError = error
-                logNetworkError(error, attempt: attempt)
-
-                guard attempt < NetworkPolicy.maxUploadAttempts,
-                      isTransientNetworkError(error) else {
-                    throw error
-                }
-
-                // A lost upload response may already have reached the server. Keep this
-                // to one retry unless the transcription endpoint supports idempotency.
-                logger.info("Retrying cloud transcription upload after transient network error")
-                try await Task.sleep(nanoseconds: NetworkPolicy.retryDelayNanoseconds)
-            }
-        }
-
-        throw lastError ?? TranscriptionError.invalidResponse
-    }
-
-    private func upload(request: URLRequest, body: Data) async throws -> (Data, URLResponse) {
-        if let uploadHandler {
+        do {
+            return try await uploadHandler(request, body)
+        } catch let error as URLError where !Task.isCancelled && isTransientNetworkError(error) {
+            // A lost upload response may already have reached the server. Keep this
+            // to one retry unless the transcription endpoint supports idempotency.
+            logger.warning("Retrying cloud upload after URLError \(error.code.rawValue): \(error.localizedDescription)")
+            try await Task.sleep(for: .milliseconds(500))
             return try await uploadHandler(request, body)
         }
-
-        return try await session.upload(for: request, from: body)
     }
 
-    private func isTransientNetworkError(_ error: Error) -> Bool {
-        guard let urlError = error as? URLError else {
-            return false
-        }
-
-        switch urlError.code {
+    private func isTransientNetworkError(_ error: URLError) -> Bool {
+        switch error.code {
         case .timedOut,
              .networkConnectionLost,
              .notConnectedToInternet,
@@ -275,12 +221,11 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
     }
 
     private func mapNetworkError(_ error: Error) -> TranscriptionError {
-        if let urlError = error as? URLError,
-           urlError.code == .timedOut {
+        logger.error("Cloud upload failed (code \((error as NSError).code)): \(error.localizedDescription)")
+        if (error as? URLError)?.code == .timedOut {
             return .transcriptionTimedOut
         }
 
-        logger.error("Network request failed: \(error.localizedDescription)")
         return .networkError(error)
     }
 
@@ -292,14 +237,6 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
         return (error as? URLError)?.code == .cancelled
     }
 
-    private func logNetworkError(_ error: Error, attempt: Int) {
-        if let urlError = error as? URLError {
-            logger.error("Cloud transcription upload attempt \(attempt) failed with URLError \(urlError.code.rawValue): \(urlError.localizedDescription)")
-        } else {
-            logger.error("Cloud transcription upload attempt \(attempt) failed: \(error.localizedDescription)")
-        }
-    }
-    
     // MARK: - Error Parsing
     
     /// Attempts to parse an error message from the API response body.
@@ -323,76 +260,43 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
         var body = Data()
         let crlf = "\r\n"
         
-        // Determine content type based on file extension
-        let contentType = mimeType(for: audioFileName)
-        
-        // Helper to safely append UTF-8 strings
         func appendString(_ string: String) {
-            if let data = string.data(using: .utf8) {
-                body.append(data)
-            }
+            body.append(Data(string.utf8))
+        }
+        
+        func appendField(_ name: String, _ value: String) {
+            appendString("--\(boundary)\(crlf)")
+            appendString("Content-Disposition: form-data; name=\"\(name)\"\(crlf)\(crlf)")
+            appendString("\(value)\(crlf)")
         }
         
         // File field
         appendString("--\(boundary)\(crlf)")
         appendString("Content-Disposition: form-data; name=\"file\"; filename=\"\(audioFileName)\"\(crlf)")
-        appendString("Content-Type: \(contentType)\(crlf)\(crlf)")
+        appendString("Content-Type: audio/wav\(crlf)\(crlf)")
         body.append(audioData)
         appendString(crlf)
         
-        // Model field
-        appendString("--\(boundary)\(crlf)")
-        appendString("Content-Disposition: form-data; name=\"model\"\(crlf)\(crlf)")
-        appendString("\(configuration.modelName)\(crlf)")
+        appendField("model", configuration.modelName)
         
         // Response format field (ensures JSON response)
-        appendString("--\(boundary)\(crlf)")
-        appendString("Content-Disposition: form-data; name=\"response_format\"\(crlf)\(crlf)")
-        appendString("json\(crlf)")
+        appendField("response_format", "json")
         
         // GPT-Transcribe uses language arrays and does not accept the legacy temperature field.
         if !configuration.usesLanguageArray {
-            appendString("--\(boundary)\(crlf)")
-            appendString("Content-Disposition: form-data; name=\"temperature\"\(crlf)\(crlf)")
-            appendString("\(configuration.temperature)\(crlf)")
+            appendField("temperature", "\(configuration.temperature)")
         }
 
         if let language = configuration.languageHint {
-            let field = configuration.usesLanguageArray ? "languages[]" : "language"
-            appendString("--\(boundary)\(crlf)")
-            appendString("Content-Disposition: form-data; name=\"\(field)\"\(crlf)\(crlf)")
-            appendString("\(language)\(crlf)")
+            appendField(configuration.usesLanguageArray ? "languages[]" : "language", language)
         }
 
-        appendString("--\(boundary)\(crlf)")
-        appendString("Content-Disposition: form-data; name=\"prompt\"\(crlf)\(crlf)")
-        appendString("\(try context.whisperPrompt)\(crlf)")
+        appendField("prompt", try context.whisperPrompt)
         
         // Closing boundary
         appendString("--\(boundary)--\(crlf)")
         
         return body
-    }
-    
-    /// Returns the MIME type for an audio file based on extension.
-    private func mimeType(for fileName: String) -> String {
-        let ext = (fileName as NSString).pathExtension.lowercased()
-        switch ext {
-        case "wav":
-            return "audio/wav"
-        case "mp3":
-            return "audio/mpeg"
-        case "m4a", "mp4":
-            return "audio/mp4"
-        case "webm":
-            return "audio/webm"
-        case "flac":
-            return "audio/flac"
-        case "ogg":
-            return "audio/ogg"
-        default:
-            return "audio/wav"  // Default to wav
-        }
     }
     
 }
