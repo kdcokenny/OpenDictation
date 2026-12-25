@@ -66,9 +66,6 @@ targets:
       base:
         INFOPLIST_FILE: OpenDictation/App/Info.plist
         CODE_SIGN_ENTITLEMENTS: OpenDictation/OpenDictation.entitlements
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS:
-          - "$(inherited)"
-          - "XCODE_BUILD"
     dependencies:
       - package: KeyboardShortcuts
       - package: Sparkle

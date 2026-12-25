@@ -44,36 +44,15 @@ final class AudioFeedbackService {
     
     // MARK: - Volume Ducking State
     
-    /// Whether we currently have the volume ducked
-    private var isVolumeDucked = false
-    
-    /// The output device that is currently ducked.
-    private var duckedDeviceID: AudioDeviceID = kAudioObjectUnknown
+    /// The output device that is currently ducked. Nil while nothing is ducked.
+    private var duckedDeviceID: AudioDeviceID?
     
     // MARK: - Initialization
     
     init() {
-        // Load bundled macOS dictation sounds from SPM resource bundle
-        if let url = Bundle.module.url(forResource: "begin_record", withExtension: "caf", subdirectory: "Sounds") {
-            startSound = NSSound(contentsOf: url, byReference: false)
-            logger.debug("Loaded start sound")
-        } else {
-            logger.warning("Could not load begin_record.caf")
-        }
-        
-        if let url = Bundle.module.url(forResource: "end_record", withExtension: "caf", subdirectory: "Sounds") {
-            endSound = NSSound(contentsOf: url, byReference: false)
-            logger.debug("Loaded end sound")
-        } else {
-            logger.warning("Could not load end_record.caf")
-        }
-        
-        if let url = Bundle.module.url(forResource: "dictation_error", withExtension: "caf", subdirectory: "Sounds") {
-            errorSound = NSSound(contentsOf: url, byReference: false)
-            logger.debug("Loaded error sound")
-        } else {
-            logger.warning("Could not load dictation_error.caf")
-        }
+        startSound = loadSound("begin_record")
+        endSound = loadSound("end_record")
+        errorSound = loadSound("dictation_error")
     }
     
     // MARK: - Sound Playback
@@ -105,18 +84,18 @@ final class AudioFeedbackService {
     /// This lowers other audio by ~20dB while allowing our sounds to play at full volume.
     /// Call this when recording starts.
     func duckVolume() {
-        guard !isVolumeDucked else { return }
+        guard duckedDeviceID == nil else { return }
         
         // The default output can change while the app runs, for example when headphones connect.
-        duckedDeviceID = getDefaultOutputDevice()
+        let deviceID = getDefaultOutputDevice()
         let status = AudioDeviceDuck(
-            duckedDeviceID,
+            deviceID,
             VolumeDucking.duckedLevel,
             nil,
             VolumeDucking.duckRampDuration
         )
         if status == noErr {
-            isVolumeDucked = true
+            duckedDeviceID = deviceID
             logger.debug("Volume ducked")
         } else {
             logger.warning("AudioDeviceDuck failed with status \(status)")
@@ -126,12 +105,12 @@ final class AudioFeedbackService {
     /// Restore audio volume after recording ends.
     /// Call this when recording stops (success, error, or cancel).
     func restoreVolume() {
-        guard isVolumeDucked else { return }
+        guard let deviceID = duckedDeviceID else { return }
         
         // A device that has gone away cannot be restored and must not block later ducking.
-        isVolumeDucked = false
+        duckedDeviceID = nil
         let status = AudioDeviceDuck(
-            duckedDeviceID,
+            deviceID,
             VolumeDucking.normalLevel,
             nil,
             VolumeDucking.restoreRampDuration
@@ -144,6 +123,15 @@ final class AudioFeedbackService {
     }
     
     // MARK: - Private Helpers
+    
+    private func loadSound(_ name: String) -> NSSound? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "caf", subdirectory: "Sounds"),
+              let sound = NSSound(contentsOf: url, byReference: false) else {
+            logger.warning("Could not load \(name, privacy: .public).caf")
+            return nil
+        }
+        return sound
+    }
     
     /// Get the default output audio device ID
     private func getDefaultOutputDevice() -> AudioDeviceID {
