@@ -37,7 +37,7 @@ final class NotchViewModel: ObservableObject {
     // MARK: - Hardware Notch Size
     
     /// The raw hardware notch size from the screen (no padding added).
-    private(set) var hardwareNotchSize: CGSize = .zero
+    let hardwareNotchSize: CGSize
     
     // MARK: - Constants (Boring Notch values)
     
@@ -45,25 +45,21 @@ final class NotchViewModel: ObservableObject {
     /// Based on content needs: 16px icon + 6px ear clearance + padding ≈ 35px
     static let expansionWidth: CGFloat = 35
     
-    /// Corner radius values for collapsed state.
-    static let collapsedCornerRadius: (top: CGFloat, bottom: CGFloat) = (top: 6, bottom: 14)
-    
-    /// Corner radius values for expanded state.
-    static let expandedCornerRadius: (top: CGFloat, bottom: CGFloat) = (top: 6, bottom: 24)
+    /// Width of the ear curve on each side, the same as the shape's top corner radius.
+    static let earRadius: CGFloat = 6
     
     // MARK: - Computed Properties
     
     /// Total width of the notch shape (hardware notch + ears + expansions if expanded).
     var notchShapeWidth: CGFloat {
-        let earWidth = Self.collapsedCornerRadius.top * 2  // Space for both ear curves
+        let earWidth = Self.earRadius * 2  // Space for both ear curves
         let expansionWidth = isExpanded ? Self.expansionWidth * 2 : 0
         return hardwareNotchSize.width + earWidth + expansionWidth
     }
     
     // MARK: - Initialization
     
-    /// Configure with the hardware notch size from the screen.
-    func configure(hardwareNotchSize: CGSize) {
+    init(hardwareNotchSize: CGSize) {
         self.hardwareNotchSize = hardwareNotchSize
     }
     
@@ -83,15 +79,5 @@ final class NotchViewModel: ObservableObject {
         withAnimation(.easeOut(duration: 0.3)) {
             self.isExpanded = false
         }
-    }
-    
-    /// Updates the visual state.
-    func setVisualState(_ state: NotchVisualState) {
-        visualState = state
-    }
-    
-    /// Updates the audio level for waveform.
-    func setAudioLevel(_ level: Float) {
-        audioLevel = level
     }
 }

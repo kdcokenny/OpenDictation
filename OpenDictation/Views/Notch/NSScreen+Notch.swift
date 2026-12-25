@@ -12,13 +12,12 @@ extension NSScreen {
         guard safeAreaInsets.top > 0 else { return .zero }
 
         let notchHeight = safeAreaInsets.top + 0.25  // + 0.25 accounts for the rounded corners
-        let leftPadding = auxiliaryTopLeftArea?.width ?? 0
-        let rightPadding = auxiliaryTopRightArea?.width ?? 0
 
         // Extra guard from NotchDrop to ensure we have valid padding values
-        guard leftPadding > 0, rightPadding > 0 else { return .zero }
+        guard let left = auxiliaryTopLeftArea, let right = auxiliaryTopRightArea,
+              left.width > 0, right.width > 0 else { return .zero }
 
-        let notchWidth = frame.width - leftPadding - rightPadding
+        let notchWidth = frame.width - left.width - right.width
 
         return CGSize(width: notchWidth, height: notchHeight)
     }

@@ -29,7 +29,7 @@ final class NotchOverlayPanel {
     
     private let logger = Logger.app(category: "NotchOverlayPanel")
     private var window: NotchWindow?
-    private let viewModel = NotchViewModel()
+    private let viewModel: NotchViewModel
     private let screen: NSScreen
     /// The screen's position and notch when this panel was built. `NSScreen` itself is live.
     private let screenFrame: CGRect
@@ -78,7 +78,7 @@ final class NotchOverlayPanel {
         screenFrame = screen.frame
         notchSize = screen.notchSize
         // Configure viewModel with hardware notch size (mew-notch pattern)
-        viewModel.configure(hardwareNotchSize: notchSize)
+        viewModel = NotchViewModel(hardwareNotchSize: notchSize)
     }
     
     // MARK: - Public Methods
@@ -92,33 +92,23 @@ final class NotchOverlayPanel {
     /// - Parameter isRetry: Whether this is a retry attempt after a recovery action.
     func show(isRetry: Bool = false) {
         isDismissing = false
-        viewModel.setVisualState(.recording)
+        viewModel.visualState = .recording
         
         // Create window if needed
-        if window == nil {
-            createWindow()
-        }
-        
-        guard let window = window else { return }
+        let window = self.window ?? createWindow()
         
         // 1. Re-apply window config
         // This prevents macOS from silently modifying window properties over time.
         window.level = .screenSaver
-        let defaultBehavior: NSWindow.CollectionBehavior = [
-            .fullScreenAuxiliary,
-            .stationary,
-            .canJoinAllSpaces,
-            .ignoresCycle
-        ]
         
         // 2. Handling for "Window stuck on wrong space"
         if !window.isOnActiveSpace {
             logger.warning("Window not on active space, attempting force move")
             window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
             window.orderFrontRegardless()
-            window.collectionBehavior = defaultBehavior
+            window.collectionBehavior = NotchWindow.overlayBehavior
         } else {
-            window.collectionBehavior = defaultBehavior
+            window.collectionBehavior = NotchWindow.overlayBehavior
             window.orderFrontRegardless()
         }
         
@@ -129,10 +119,7 @@ final class NotchOverlayPanel {
         if !window.isOnActiveSpace && !isRetry {
             logger.info("Window space corruption detected. Triggering self-healing recovery.")
             
-            let savedCallback = onDismissCompleted
             destroy()
-            onDismissCompleted = savedCallback
-            
             show(isRetry: true)
             return
         }
@@ -152,13 +139,13 @@ final class NotchOverlayPanel {
     
     /// Updates the visual state of the panel.
     func setVisualState(_ state: NotchVisualState) {
-        viewModel.setVisualState(state)
+        viewModel.visualState = state
     }
     
     /// Updates the audio level for waveform visualization.
     /// - Parameter level: Audio level from 0.0 (silent) to 1.0 (max).
     func setAudioLevel(_ level: Float) {
-        viewModel.setAudioLevel(level)
+        viewModel.audioLevel = level
     }
     
     /// Sets the context profile for this dictation session.
@@ -184,7 +171,7 @@ final class NotchOverlayPanel {
     
     /// Shows success state, waits briefly, then dismisses.
     func showSuccessAndDismiss() {
-        viewModel.setVisualState(.success)
+        viewModel.visualState = .success
         
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.successDisplayDuration) { [weak self] in
             self?.hide()
@@ -193,7 +180,7 @@ final class NotchOverlayPanel {
     
     /// Shows clipboard state, waits briefly, then dismisses.
     func showClipboardAndDismiss() {
-        viewModel.setVisualState(.copiedToClipboard)
+        viewModel.visualState = .copiedToClipboard
         
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.successDisplayDuration) { [weak self] in
             self?.hide()
@@ -202,7 +189,7 @@ final class NotchOverlayPanel {
     
     /// Shows error state, waits, then dismisses.
     func showErrorAndDismiss() {
-        viewModel.setVisualState(.error)
+        viewModel.visualState = .error
         
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.errorDisplayDuration) { [weak self] in
             self?.hide()
@@ -211,7 +198,7 @@ final class NotchOverlayPanel {
     
     /// Shows empty state (shake), waits, then dismisses.
     func showEmptyAndDismiss() {
-        viewModel.setVisualState(.empty)
+        viewModel.visualState = .empty
         
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.shakeCompleteDuration) { [weak self] in
             self?.hide()
@@ -219,11 +206,8 @@ final class NotchOverlayPanel {
     }
     
     /// Destroys the panel synchronously for clean shutdown during screen changes.
-    /// This ensures no async callbacks fire after the panel reference is cleared.
+    /// Delayed work captures the panel weakly, so none of it runs once the owner releases the panel.
     func destroy() {
-        // Clear callbacks to prevent dangling references
-        onDismissCompleted = nil
-        
         // Immediate window close (no animation)
         window?.orderOut(nil)
         window?.close()
@@ -235,7 +219,7 @@ final class NotchOverlayPanel {
     // MARK: - Private Methods
     
     /// Creates the NotchWindow and sets up the SwiftUI content.
-    private func createWindow() {
+    private func createWindow() -> NotchWindow {
         let notchWindow = NotchWindow(screen: screen)
         
         // Create SwiftUI view (viewModel already configured with notchSize)
@@ -248,5 +232,6 @@ final class NotchOverlayPanel {
         notchWindow.contentView = hosting
         
         self.window = notchWindow
+        return notchWindow
     }
 }

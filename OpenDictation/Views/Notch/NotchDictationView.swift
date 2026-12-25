@@ -155,8 +155,7 @@ struct NotchDictationView: View {
 // MARK: - Preview
 
 #Preview("Recording - Expanded") {
-    let vm = NotchViewModel()
-    vm.configure(hardwareNotchSize: CGSize(width: 180, height: 37))
+    let vm = NotchViewModel(hardwareNotchSize: CGSize(width: 180, height: 37))
     vm.isExpanded = true
     vm.visualState = .recording
     vm.audioLevel = 0.4
@@ -167,8 +166,7 @@ struct NotchDictationView: View {
 }
 
 #Preview("Processing - Expanded") {
-    let vm = NotchViewModel()
-    vm.configure(hardwareNotchSize: CGSize(width: 180, height: 37))
+    let vm = NotchViewModel(hardwareNotchSize: CGSize(width: 180, height: 37))
     vm.isExpanded = true
     vm.visualState = .processing
 
@@ -178,8 +176,7 @@ struct NotchDictationView: View {
 }
 
 #Preview("Collapsed") {
-    let vm = NotchViewModel()
-    vm.configure(hardwareNotchSize: CGSize(width: 180, height: 37))
+    let vm = NotchViewModel(hardwareNotchSize: CGSize(width: 180, height: 37))
     vm.isExpanded = false
     vm.visualState = .recording
 

@@ -12,14 +12,6 @@ struct NotchShape: Shape {
     var topCornerRadius: CGFloat
     var bottomCornerRadius: CGFloat
     
-    init(
-        topCornerRadius: CGFloat = 6,
-        bottomCornerRadius: CGFloat = 14
-    ) {
-        self.topCornerRadius = topCornerRadius
-        self.bottomCornerRadius = bottomCornerRadius
-    }
-    
     // MARK: - Animatable (mew-notch pattern: only animate bottomRadius)
     
     var animatableData: CGFloat {
@@ -116,12 +108,7 @@ struct NotchShape: Shape {
         )
         
         // Top edge - close the path back to start
-        path.addLine(
-            to: CGPoint(
-                x: rect.minX,
-                y: rect.minY
-            )
-        )
+        path.closeSubpath()
         
         return path
     }

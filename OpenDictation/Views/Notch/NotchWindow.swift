@@ -16,6 +16,14 @@ final class NotchWindow: NSPanel {
     /// Discovered by NotchDrop as critical for correct rendering.
     static let renderDelay: TimeInterval = 0.1
     
+    /// Collection behavior for system integration.
+    static let overlayBehavior: NSWindow.CollectionBehavior = [
+        .fullScreenAuxiliary,   // Work with fullscreen apps
+        .stationary,            // Don't move with Space switches
+        .canJoinAllSpaces,      // Appear on all Spaces
+        .ignoresCycle           // Don't appear in Cmd+Tab
+    ]
+    
     // MARK: - Initialization
     
     init(screen: NSScreen) {
@@ -65,13 +73,7 @@ final class NotchWindow: NSPanel {
         isOpaque = false
         hasShadow = false
         
-        // Collection behavior for system integration
-        collectionBehavior = [
-            .fullScreenAuxiliary,   // Work with fullscreen apps
-            .stationary,            // Don't move with Space switches
-            .canJoinAllSpaces,      // Appear on all Spaces
-            .ignoresCycle           // Don't appear in Cmd+Tab
-        ]
+        collectionBehavior = Self.overlayBehavior
         
         // Don't hide when app loses focus
         hidesOnDeactivate = false
