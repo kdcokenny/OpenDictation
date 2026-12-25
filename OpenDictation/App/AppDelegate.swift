@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Combine
+import KeyboardShortcuts
 import os.log
 
 @MainActor
@@ -24,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - Properties
     
     private var statusItem: NSStatusItem?
+    /// Menu line with the reason the latest dictation failed. Hidden otherwise.
+    private let lastErrorItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private var permissionsManager: PermissionsManager?
     private var notchPanel: NotchOverlayPanel?
     private var textInsertionService: TextInsertionService?
@@ -58,6 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         
+        // Move and relaunch before any permission prompt, so prompts only come from the final copy.
+        if ApplicationMover.checkAndOfferToMoveToApplications() {
+            return
+        }
+
         // MARK: - Accessibility Permission Check
         // Begin the accessibility check before setup. The escape monitor subscribes
         // to permission changes and starts as soon as the event tap can be created.
@@ -65,9 +73,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         permissionsManager?.checkAccessibilityOnLaunch()
         
         // MARK: - App Setup
-        // Check if app should be moved to Applications (before other setup)
-        ApplicationMover.checkAndOfferToMoveToApplications()
-        
         setupStatusItem()
         setupServices()
         setupEscapeKeyMonitor()
@@ -150,6 +155,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(NSMenuItem.separator())
         #endif
         
+        lastErrorItem.isHidden = true
+        menu.addItem(lastErrorItem)
+
         let checkForUpdatesItem = NSMenuItem(
             title: "Check for Updates…",
             action: #selector(checkForUpdates),
@@ -229,11 +237,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self?.stateMachine?.send(.escapePressed)
         }
         
-        // Only handle escape when dictation is active (state != .idle).
+        // Only consume escape while there is a dictation to cancel.
         // Using state machine as source of truth is more robust than window visibility
         // which can desync after window corruption.
-        monitor.shouldHandleEscape = { [weak self] in
-            return self?.stateMachine?.state != .idle
+        monitor.shouldHandleEscape = { [weak self] modifiers in
+            let state = self?.stateMachine?.state
+            guard state == .recording || state == .processing else { return false }
+            let shortcut = KeyboardShortcuts.getShortcut(for: .toggleDictation)
+            return EscapeKeyMonitor.isCancel(
+                modifiers: modifiers,
+                shortcutModifiers: shortcut?.modifiers ?? []
+            )
         }
         
         permissionsManager?.accessibilityDidUpdate
@@ -261,29 +275,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Copy bundled model if this is first launch
             await ModelManager.shared.setupBundledModelIfNeeded()
             
-            // First launch setup - default to local mode (no keychain access needed)
-            // Keychain is only accessed when user explicitly opens Settings or uses cloud mode
-            let isFirstLaunch = !UserDefaults.standard.bool(forKey: "hasLaunchedBefore")
-            
-            if isFirstLaunch {
-                UserDefaults.standard.set(true, forKey: "hasLaunchedBefore")
-                
-                // Default to local mode unconditionally (works out of box, no API key check needed)
-                TranscriptionCoordinator.shared.setMode(.local)
-                self.logger.info("First launch: defaulting to local transcription mode")
-            }
-            
             // Validate current mode
             if let error = await TranscriptionCoordinator.shared.validateCurrentMode() {
                 self.logger.warning("Transcription mode issue: \(error)")
             }
             
+            // Warm the installed model first. An upgrade download can take minutes.
+            await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
+
             // Preserve Whisper's existing upgrade policy only when Whisper is selected.
             let engine = UserDefaults.standard.string(forKey: "localSpeechEngine") ?? "whisper"
             if TranscriptionCoordinator.shared.currentMode == .local && engine == LocalSpeechEngine.whisper.rawValue {
                 await ModelManager.shared.checkAndUpgradeIfNeeded()
+                await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
             }
-            await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
         }
     }
     
@@ -325,7 +330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         
         // Wire up state machine callbacks
-        sm.onShowPanel = { [weak self, weak sm] sessionID in
+        sm.onShowPanel = { [weak self] _ in
             guard let self = self else { return }
             
             // Defensive rebuild if panel is missing or unhealthy (volumeHUD pattern)
@@ -347,15 +352,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.logger.error("Fatal: notch screen exists but panel is nil - triggering relaunch")
                 self.showFatalErrorAndRelaunch()
                 return
-            }
-            
-            // Duck other audio first, then play start sound
-            // AudioDeviceDuck only affects OTHER audio, our sounds play at full volume
-            self.audioFeedbackService?.duckVolume()
-            DispatchQueue.main.asyncAfter(deadline: .now() + Timing.volumeDuckRampDelay) { [weak self, weak sm] in
-                guard sm?.activeSessionID == sessionID,
-                      sm?.state == .recording else { return }
-                self?.audioFeedbackService?.playStartSound()
             }
             
             // Show panel if available (non-notch Macs get audio feedback only)
@@ -543,6 +539,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
                 switch state {
                 case .recording:
+                    self.lastErrorItem.isHidden = true
                     self.notchPanel?.setVisualState(.recording)
                 case .processing:
                     self.notchPanel?.setVisualState(.processing)
@@ -556,7 +553,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                         $0.playSuccessSound()
                     }
                     self.notchPanel?.setVisualState(.copiedToClipboard)
-                case .error:
+                case .error(let message):
+                    self.lastErrorItem.title = "Last error: \(message)"
+                    self.lastErrorItem.isHidden = false
                     self.playFeedbackAndRestoreVolume(sessionID: sessionID, stateMachine: sm) {
                         $0.playErrorSound()
                     }
@@ -688,58 +687,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func wireNotchPanelCallbacks() {
         guard let sm = stateMachine else { return }
         
-        notchPanel?.onDismissCompleted = { [weak sm, weak self] in
-            // Restore after the target app has had the dismissal animation to
-            // consume its paste event. TextInsertionService also has a timer fallback.
-            self?.textInsertionService?.restoreClipboard()
-            
+        notchPanel?.onDismissCompleted = { [weak sm] in
             sm?.send(.dismissCompleted)
         }
     }
     
     // MARK: - Screen Change Handling
     
-    /// Rebuilds the notch UI from scratch.
+    /// Rebuilds the notch UI. Called on launch and any time screen parameters change.
     ///
-    /// This method follows the stateless "destroy and recreate" pattern from NotchDrop.
-    /// It's called on app launch and any time screen parameters change.
-    ///
-    /// Display changes are treated as system-level interruptions (not user cancellations),
-    /// so we perform immediate cleanup and force state reset.
+    /// The notification also fires for other displays and for EDR changes, so an active
+    /// dictation is interrupted only when the notch screen itself changed.
     @objc private func rebuildNotchUI() {
-        // 1. Handle active sessions (display change interrupts recording/processing)
-        if stateMachine?.state != .idle {
-            logger.info("Screen change interrupted active session - performing emergency cleanup")
+        guard let stateMachine else { return }
+        let screen = NSScreen.findScreenForNotch()
 
-            if let sessionID = stateMachine?.activeSessionID {
+        if stateMachine.state != .idle {
+            let isCurrent = screen.map { notchPanel?.matches($0) == true } ?? (notchPanel == nil)
+            if isCurrent { return }
+        }
+
+        notchPanel?.destroy()
+        notchPanel = nil
+
+        switch stateMachine.state {
+        case .idle:
+            break
+        case .recording, .processing:
+            logger.info("Notch screen changed during a dictation - cancelling it")
+            if let sessionID = stateMachine.activeSessionID {
                 cancelSessionWork(sessionID: sessionID)
             }
-            textInsertionService?.restoreClipboard()
-            
-            // Restore audio volume
             audioFeedbackService?.restoreVolume()
-            
-            // Play error sound for user feedback (something unexpected happened)
             audioFeedbackService?.playErrorSound()
-            
-            // Destroy panel immediately (no animation needed for system events)
-            notchPanel?.destroy()
-            notchPanel = nil
-            
-            // Force state machine back to idle via emergency reset
-            // This bypasses normal state transitions since display changes are system-level interruptions
-            stateMachine?.send(.forceReset)
-        } else {
-            // 2. Normal rebuild (no active session)
-            notchPanel?.destroy()
-            notchPanel = nil
+            stateMachine.send(.forceReset)
+        default:
+            // The destroyed panel can no longer report that its dismissal finished.
+            stateMachine.send(.dismissCompleted)
         }
-        
-        // 3. Find the correct screen and recreate the panel
-        if let screen = NSScreen.findScreenForNotch() {
+
+        if let screen {
             logger.info("Notch screen found, rebuilding UI.")
             notchPanel = NotchOverlayPanel(screen: screen)
-            wireNotchPanelCallbacks() // Re-wire callbacks to the new panel instance
+            wireNotchPanelCallbacks()
         } else {
             logger.info("No notch screen found, UI will not be shown.")
         }
@@ -812,6 +802,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try recordingService.startRecording()
             recordingSessionID = sessionID
             logger.debug("Recording started")
+            duckVolumeAndPlayStartSound(sessionID: sessionID)
         } catch {
             logger.error("Failed to start recording: \(error.localizedDescription)")
             stateMachine?.send(.transcriptionFailed(
@@ -867,6 +858,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
     // MARK: - Audio Feedback Helpers
     
+    /// Tells the user the microphone is live.
+    /// AudioDeviceDuck only affects OTHER audio, our sounds play at full volume.
+    private func duckVolumeAndPlayStartSound(sessionID: UUID) {
+        audioFeedbackService?.duckVolume()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Timing.volumeDuckRampDelay) { [weak self] in
+            guard let self,
+                  self.stateMachine?.activeSessionID == sessionID,
+                  self.stateMachine?.state == .recording else { return }
+            self.audioFeedbackService?.playStartSound()
+        }
+    }
+
     /// Plays a feedback sound and restores volume after a delay.
     private func playFeedbackAndRestoreVolume(
         sessionID: UUID?,
@@ -899,7 +902,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
     // MARK: - Menu Actions
     
-    @objc private func openSettings() {
+    @objc func openSettings() {
         // Switch to regular activation policy to allow keyboard input
         NSApp.setActivationPolicy(.regular)
         
@@ -956,7 +959,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.title = "Recent"
         window.styleMask = [.titled, .closable, .resizable]
         window.setContentSize(NSSize(width: 520, height: 420))
-        window.minSize = NSSize(width: 420, height: 320)
+        window.contentMinSize = NSSize(width: 420, height: 320)
         window.center()
         window.isReleasedWhenClosed = false
         window.delegate = self

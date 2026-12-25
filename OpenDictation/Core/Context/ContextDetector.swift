@@ -17,7 +17,9 @@ enum ContextDetector {
     "com.exafunction.windsurf",
     "com.google.antigravity",
     "ai.opencode.desktop",
-    "com.visualstudio.code.oss",  // VSCodium
+    "com.visualstudio.code.oss",  // Code - OSS
+    "com.vscodium",
+    "com.vscodium.VSCodiumInsiders",
     "com.sublimetext.3",
     "com.sublimetext.4",
     "com.panic.Nova",
@@ -31,8 +33,10 @@ enum ContextDetector {
     "com.jetbrains.fleet",
     "com.jetbrains.goland",
     "com.jetbrains.intellij",
+    "com.jetbrains.intellij.ce",
     "com.jetbrains.PhpStorm",
     "com.jetbrains.pycharm",
+    "com.jetbrains.pycharm.ce",
     "com.jetbrains.rubymine",
     "com.jetbrains.WebStorm",
     "com.jetbrains.rider",
@@ -47,7 +51,8 @@ enum ContextDetector {
     "com.googlecode.iterm2",
     "net.kovidgoyal.kitty",
     "com.github.wez.wezterm",
-    "io.alacritty",
+    "io.alacritty",  // Alacritty before 0.11
+    "org.alacritty",
     "dev.warp.Warp-Stable",
     "com.mitchellh.ghostty",
     "co.zeit.hyper",

@@ -28,8 +28,8 @@ final class EscapeKeyMonitor {
     /// Callback when Escape key is pressed. Set by AppDelegate.
     var onEscapePressed: (() -> Void)?
     
-    /// Condition for when escape should be handled
-    var shouldHandleEscape: (() -> Bool)?
+    /// Condition for when escape should be handled, given the modifiers held with it
+    var shouldHandleEscape: ((NSEvent.ModifierFlags) -> Bool)?
     
     // MARK: - Initialization
     
@@ -87,6 +87,19 @@ final class EscapeKeyMonitor {
         logger.debug("Escape key monitoring stopped")
     }
     
+    /// Whether Escape means "cancel" with these modifiers held.
+    ///
+    /// The user may still be holding the dictation shortcut's own modifiers. Any other
+    /// modifier makes it a different shortcut, such as Shift+Escape, for the front app.
+    static func isCancel(
+        modifiers: NSEvent.ModifierFlags,
+        shortcutModifiers: NSEvent.ModifierFlags
+    ) -> Bool {
+        modifiers
+            .intersection([.shift, .control, .option, .command])
+            .isSubset(of: shortcutModifiers)
+    }
+
     // MARK: - Private Methods
     
     /// C-style static callback required by CGEvent.tapCreate.
@@ -119,7 +132,8 @@ final class EscapeKeyMonitor {
         }
         
         // Check if we should handle this escape (delegated to AppDelegate)
-        guard monitor.shouldHandleEscape?() == true else {
+        let modifiers = NSEvent.ModifierFlags(rawValue: UInt(cgEvent.flags.rawValue))
+        guard monitor.shouldHandleEscape?(modifiers) == true else {
             return Unmanaged.passUnretained(cgEvent)
         }
         

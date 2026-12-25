@@ -174,12 +174,11 @@ actor WhisperContext {
         
         // Run transcription
         let success = whisper_full(context, params, samples, Int32(samples.count)) == 0
-        if !success {
-            logger.error("Failed to run whisper_full")
-        }
-        
         if cancellationState.isCancelled {
             throw CancellationError()
+        }
+        if !success {
+            logger.error("Failed to run whisper_full")
         }
         
         return success

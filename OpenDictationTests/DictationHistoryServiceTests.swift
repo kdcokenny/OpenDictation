@@ -218,8 +218,11 @@ final class DictationHistoryServiceTests: XCTestCase {
 
     func testRetryingEntryIsNotPrunedWhileTranscriptionIsRunning() async throws {
         // Given
+        let (started, signalStarted) = AsyncStream<Void>.makeStream()
+        let (finish, signalFinish) = AsyncStream<Void>.makeStream()
         let sut = makeService(timeToLive: 60) { _, _ in
-            try await Task.sleep(nanoseconds: 100_000_000)
+            signalStarted.yield()
+            for await _ in finish { break }
             return "Regenerated transcript"
         }
         let id = sut.createEntry(audioURL: try makeAudioFile(), context: .prose)
@@ -230,12 +233,13 @@ final class DictationHistoryServiceTests: XCTestCase {
         let retryTask = Task {
             await sut.retryTranscription(id: id)
         }
-        try await Task.sleep(nanoseconds: 30_000_000)
+        for await _ in started { break }
         now = now.addingTimeInterval(61)
         sut.pruneExpiredEntries()
 
         // Then
         XCTAssertEqual(sut.entries.first?.transcriptionStatus, .retrying)
+        signalFinish.yield()
         await retryTask.value
         XCTAssertEqual(sut.entries.first?.transcriptionStatus, .succeeded("Regenerated transcript"))
     }
@@ -316,10 +320,7 @@ final class DictationHistoryServiceTests: XCTestCase {
         pasteboard.clearContents()
         pasteboard.setString("Existing clipboard", forType: .string)
 
-        let sut = makeService { pasteboard, _ in
-            pasteboard.clearContents()
-            return false
-        }
+        let sut = makeService { _, _ in false }
         let id = sut.createEntry(audioURL: try makeAudioFile(), context: .prose)
         sut.markTranscriptionSucceeded(id: id, text: "Copy me")
 
@@ -329,6 +330,20 @@ final class DictationHistoryServiceTests: XCTestCase {
         // Then
         XCTAssertFalse(didCopy)
         XCTAssertEqual(pasteboard.string(forType: .string), "Existing clipboard")
+    }
+
+    func testFailedCopyKeepsANewerClipboardWrite() throws {
+        let pasteboard = NSPasteboard.general
+        let sut = makeService { pasteboard, _ in
+            pasteboard.clearContents()
+            pasteboard.setString("Newer copy", forType: .string)
+            return false
+        }
+        let id = sut.createEntry(audioURL: try makeAudioFile(), context: .prose)
+        sut.markTranscriptionSucceeded(id: id, text: "Copy me")
+
+        XCTAssertFalse(sut.copyTranscript(id: id))
+        XCTAssertEqual(pasteboard.string(forType: .string), "Newer copy")
     }
 
     func testDiscardEntryDeletesAudio() throws {

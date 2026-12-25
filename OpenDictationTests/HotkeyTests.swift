@@ -27,7 +27,7 @@ final class HotkeyTests: XCTestCase {
     
     func testDefaultShortcutRegistration() {
         let name = KeyboardShortcuts.Name.toggleDictation
-        let defaultShortcut = KeyboardShortcuts.getShortcut(for: name)
+        let defaultShortcut = name.defaultShortcut
         
         XCTAssertNotNil(defaultShortcut)
         XCTAssertEqual(defaultShortcut?.key, .space)
@@ -97,6 +97,19 @@ final class HotkeyTests: XCTestCase {
             "hold"
         )
         XCTAssertEqual(HotkeyService(defaults: defaults).activationMode, .hold)
+    }
+
+    func testEscapeCancelsOnlyAloneOrWithTheShortcutsModifiers() {
+        func isCancel(_ held: NSEvent.ModifierFlags, shortcut: NSEvent.ModifierFlags = [.option]) -> Bool {
+            EscapeKeyMonitor.isCancel(modifiers: held, shortcutModifiers: shortcut)
+        }
+
+        XCTAssertTrue(isCancel([]))
+        XCTAssertTrue(isCancel([.option]))
+        XCTAssertTrue(isCancel([.capsLock]))
+        XCTAssertTrue(isCancel([.command], shortcut: [.command, .shift]))
+        XCTAssertFalse(isCancel([.shift]))
+        XCTAssertFalse(isCancel([.option, .shift]))
     }
 
     func testInvalidActivationModeFallsBackToToggle() {

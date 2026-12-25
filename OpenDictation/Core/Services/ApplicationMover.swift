@@ -12,12 +12,13 @@ final class ApplicationMover {
     
     /// Checks if the app should be moved to Applications and offers to do so.
     /// Call this early in app launch (e.g., applicationDidFinishLaunching).
+    /// - Returns: `true` if the moved copy is being launched and this one is about to quit.
     @MainActor
-    static func checkAndOfferToMoveToApplications() {
+    static func checkAndOfferToMoveToApplications() -> Bool {
         // Skip if already in Applications
         guard !isInApplicationsFolder() else {
             logger.debug("App is already in Applications folder")
-            return
+            return false
         }
         
         // Check if running from DMG or temporary location
@@ -26,11 +27,12 @@ final class ApplicationMover {
         
         if runningFromDMG {
             logger.info("App is running from DMG, offering to move to Applications")
-            showMoveDialog(reason: .dmg)
+            return showMoveDialog(reason: .dmg)
         } else if let location = temporaryLocation {
             logger.info("App is running from temporary location: \(location), offering to move")
-            showMoveDialog(reason: .temporaryLocation(location))
+            return showMoveDialog(reason: .temporaryLocation(location))
         }
+        return false
     }
     
     // MARK: - Location Detection
@@ -155,7 +157,7 @@ final class ApplicationMover {
     }
     
     @MainActor
-    private static func showMoveDialog(reason: MoveReason) {
+    private static func showMoveDialog(reason: MoveReason) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.icon = NSApp.applicationIconImage
@@ -172,17 +174,13 @@ final class ApplicationMover {
         alert.addButton(withTitle: "Move to Applications")
         alert.addButton(withTitle: "Not Now")
         
-        let response = alert.runModal()
-        
-        if response == .alertFirstButtonReturn {
-            performMove()
-        }
+        return alert.runModal() == .alertFirstButtonReturn && performMove()
     }
     
     // MARK: - Move Implementation
     
     @MainActor
-    private static func performMove() {
+    private static func performMove() -> Bool {
         let sourcePath = Bundle.main.bundlePath
         let appName = (sourcePath as NSString).lastPathComponent
         let destinationPath = "/Applications/" + appName
@@ -193,7 +191,7 @@ final class ApplicationMover {
             // Check if the destination app is running
             if isAppRunningAtPath(destinationPath) {
                 showError("Open Dictation is already running from Applications. Please quit that instance first.")
-                return
+                return false
             }
             
             // Offer to replace
@@ -205,7 +203,7 @@ final class ApplicationMover {
             replaceAlert.addButton(withTitle: "Cancel")
             
             if replaceAlert.runModal() != .alertFirstButtonReturn {
-                return
+                return false
             }
             
             // Remove existing app
@@ -214,7 +212,7 @@ final class ApplicationMover {
             } catch {
                 logger.error("Failed to remove existing app: \(error.localizedDescription)")
                 showError("Could not replace the existing app. You may need to remove it manually.")
-                return
+                return false
             }
         }
         
@@ -225,11 +223,12 @@ final class ApplicationMover {
         } catch {
             logger.error("Failed to copy app: \(error.localizedDescription)")
             showError("Could not move the app to Applications. Please try dragging it manually.")
-            return
+            return false
         }
         
         // Offer to relaunch
         offerRelaunch(newPath: destinationPath)
+        return true
     }
     
     /// Checks if an app at the given path is currently running.

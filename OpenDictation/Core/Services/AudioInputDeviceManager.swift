@@ -28,7 +28,7 @@ final class AudioInputDeviceManager: ObservableObject {
             devices = try loadDevices()
         } catch {
             devices = []
-            logger.error("Couldn't load audio input devices: \(error.localizedDescription)")
+            logger.error("Couldn't load audio input devices: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -41,7 +41,7 @@ final class AudioInputDeviceManager: ObservableObject {
             guard let deviceID = try Self.deviceID(forUID: uid) else { return false }
             return try Self.isUsableInputDevice(deviceID)
         } catch {
-            logger.warning("Couldn't validate audio input device \(uid): \(error.localizedDescription)")
+            logger.warning("Couldn't validate audio input device \(uid): \(error.localizedDescription, privacy: .public)")
             return false
         }
     }
@@ -52,7 +52,7 @@ final class AudioInputDeviceManager: ObservableObject {
             from: deviceIDs,
             deviceProvider: Self.inputDevice
         ) { [logger] deviceID, error in
-            logger.warning("Skipping audio device \(deviceID): \(error.localizedDescription)")
+            logger.warning("Skipping audio device \(deviceID): \(error.localizedDescription, privacy: .public)")
         }
     }
 

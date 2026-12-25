@@ -26,7 +26,7 @@ struct RecentDictationsView: View {
                 }
             }
         }
-        .frame(width: 520, height: 420)
+        .frame(minWidth: 420, maxWidth: .infinity, minHeight: 320, maxHeight: .infinity)
         .onAppear {
             history.pruneExpiredEntries()
         }
@@ -87,6 +87,13 @@ private struct RecentDictationRow: View {
                 .lineLimit(3)
                 .textSelection(.enabled)
                 .foregroundColor(hasTranscript ? .primary : .secondary)
+
+            // A failed retry keeps the old transcript, so its reason needs its own line.
+            if hasTranscript, case .failed(let message) = entry.transcriptionStatus {
+                Text(message)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
 
             HStack {
                 Button {

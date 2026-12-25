@@ -47,15 +47,12 @@ final class AudioFeedbackService {
     /// Whether we currently have the volume ducked
     private var isVolumeDucked = false
     
-    /// Cached default output device ID
-    private var defaultOutputDeviceID: AudioDeviceID = kAudioObjectUnknown
+    /// The output device that is currently ducked.
+    private var duckedDeviceID: AudioDeviceID = kAudioObjectUnknown
     
     // MARK: - Initialization
     
     init() {
-        // Cache the default output device
-        defaultOutputDeviceID = getDefaultOutputDevice()
-        
         // Load bundled macOS dictation sounds from SPM resource bundle
         if let url = Bundle.module.url(forResource: "begin_record", withExtension: "caf", subdirectory: "Sounds") {
             startSound = NSSound(contentsOf: url, byReference: false)
@@ -110,8 +107,10 @@ final class AudioFeedbackService {
     func duckVolume() {
         guard !isVolumeDucked else { return }
         
+        // The default output can change while the app runs, for example when headphones connect.
+        duckedDeviceID = getDefaultOutputDevice()
         let status = AudioDeviceDuck(
-            defaultOutputDeviceID,
+            duckedDeviceID,
             VolumeDucking.duckedLevel,
             nil,
             VolumeDucking.duckRampDuration
@@ -129,14 +128,15 @@ final class AudioFeedbackService {
     func restoreVolume() {
         guard isVolumeDucked else { return }
         
+        // A device that has gone away cannot be restored and must not block later ducking.
+        isVolumeDucked = false
         let status = AudioDeviceDuck(
-            defaultOutputDeviceID,
+            duckedDeviceID,
             VolumeDucking.normalLevel,
             nil,
             VolumeDucking.restoreRampDuration
         )
         if status == noErr {
-            isVolumeDucked = false
             logger.debug("Volume restored")
         } else {
             logger.warning("AudioDeviceDuck restore failed with status \(status)")

@@ -29,7 +29,7 @@ enum TextDeliveryResult: Equatable {
 @MainActor
 final class TextInsertionService {
     
-    private let logger = Logger(subsystem: "com.opendictation", category: "TextInsertionService")
+    private let logger = Logger.app(category: "TextInsertionService")
     private let accessibilityChecker: AccessibilityChecker
     private let pasteSimulator: (() -> Bool)?
     private let clipboardRestoreDelay: Duration
@@ -51,7 +51,7 @@ final class TextInsertionService {
     /// the user or another app, even when it contains the same text.
     private var insertedPasteboardChangeCount: Int?
 
-    /// Fallback restoration that does not depend on overlay availability or dismissal.
+    /// Restores the clipboard once the target app has had time to read the paste.
     private var clipboardRestoreTask: Task<Void, Never>?
     
     /// Saved pasteboard contents for restoration
@@ -140,8 +140,7 @@ final class TextInsertionService {
     
     /// Restores the clipboard to its previous state after a successful paste.
     ///
-    /// The overlay may call this after dismissal. A fallback task calls it when no
-    /// overlay exists, so clipboard cleanup never depends on UI lifecycle.
+    /// Runs `clipboardRestoreDelay` after a paste, before the next insertion, and on quit.
     func restoreClipboard() {
         clipboardRestoreTask?.cancel()
         clipboardRestoreTask = nil
@@ -268,7 +267,7 @@ final class TextInsertionService {
         )
         
         let cmdKeyCode = CGKeyCode(kVK_Command)
-        let vKeyCode = CGKeyCode(kVK_ANSI_V)
+        let vKeyCode = Self.pasteKeyCode(in: TISCopyCurrentKeyboardLayoutInputSource().takeRetainedValue())
         
         // Create all 4 events for explicit Command+V sequence
         guard let cmdDown = CGEvent(keyboardEventSource: source, virtualKey: cmdKeyCode, keyDown: true),
@@ -291,6 +290,40 @@ final class TextInsertionService {
         return true
     }
     
+    /// The key that types "v" on `layout` while Command is held.
+    ///
+    /// Virtual key codes name physical keys, so `kVK_ANSI_V` is only Cmd+V on QWERTY layouts.
+    /// Command is part of the lookup because layouts such as "Dvorak - QWERTY ⌘" change under it.
+    static func pasteKeyCode(in layout: TISInputSource) -> CGKeyCode {
+        let qwertyKeyCode = CGKeyCode(kVK_ANSI_V)
+        guard let property = TISGetInputSourceProperty(layout, kTISPropertyUnicodeKeyLayoutData) else {
+            return qwertyKeyCode
+        }
+        let layoutData = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
+        let commandModifier = UInt32(cmdKey >> 8) & 0xFF
+
+        return layoutData.withUnsafeBytes { buffer in
+            guard let keyboardLayout = buffer.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else {
+                return qwertyKeyCode
+            }
+            // Prefer the QWERTY position, so a layout with two "v" keys keeps today's behaviour.
+            for keyCode in [qwertyKeyCode] + (0..<CGKeyCode(128)).map({ $0 }) {
+                var deadKeyState: UInt32 = 0
+                var length = 0
+                var characters = [UniChar](repeating: 0, count: 4)
+                let status = UCKeyTranslate(
+                    keyboardLayout, keyCode, UInt16(kUCKeyActionDown), commandModifier,
+                    UInt32(LMGetKbdType()), OptionBits(kUCKeyTranslateNoDeadKeysMask),
+                    &deadKeyState, characters.count, &length, &characters
+                )
+                if status == noErr, String(utf16CodeUnits: characters, count: length) == "v" {
+                    return keyCode
+                }
+            }
+            return qwertyKeyCode
+        }
+    }
+
     // MARK: - Bulletproof Verification Helpers
 
     private enum ClipboardWriteResult {

@@ -59,7 +59,7 @@ struct DictionarySettingsView: View {
                     RoundedRectangle(cornerRadius: 5)
                         .stroke(Color.secondary.opacity(0.25))
                 }
-            Text("One name or term per line. Whisper-compatible services use the first 50 as recognition hints.")
+            Text("One name or term per line. Whisper-compatible services use up to the first 50, 500 characters in total, as recognition hints.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

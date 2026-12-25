@@ -93,7 +93,10 @@ final class DictationHistoryService: ObservableObject {
         self.fileManager = fileManager
         self.cacheDirectory = cacheDirectory ?? fileManager
             .temporaryDirectory
-            .appendingPathComponent("OpenDictationRecent", isDirectory: true)
+            .appendingPathComponent(
+                "\(Bundle.main.bundleIdentifier ?? "com.opendictation").Recent",
+                isDirectory: true
+            )
         self.maxEntries = maxEntries
         self.timeToLive = timeToLive
         self.now = now
@@ -197,6 +200,7 @@ final class DictationHistoryService: ObservableObject {
             let text = try await transcribe(audioURL, entry.context)
             markTranscriptionSucceeded(id: id, text: text)
         } catch {
+            logger.error("Retry failed: \(error.localizedDescription)")
             markTranscriptionFailed(id: id, message: error.localizedDescription)
         }
     }
@@ -211,10 +215,14 @@ final class DictationHistoryService: ObservableObject {
         }
 
         let savedContents = savePasteboardContents(pasteboard)
-        pasteboard.clearContents()
+        let changeCount = pasteboard.clearContents()
         guard writePasteboardString(pasteboard, text),
               pasteboard.string(forType: .string) == text else {
-            restorePasteboardContents(savedContents, to: pasteboard)
+            logger.warning("Failed to copy transcript")
+            // A newer change count means another app wrote to the clipboard. Leave its contents.
+            if pasteboard.changeCount == changeCount {
+                restorePasteboardContents(savedContents, to: pasteboard)
+            }
             return false
         }
 

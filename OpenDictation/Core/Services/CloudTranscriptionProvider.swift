@@ -11,7 +11,6 @@ enum TranscriptionError: Error, LocalizedError {
     case networkError(Error)
     case transcriptionTimedOut
     case apiRequestFailed(statusCode: Int, message: String)
-    case noTranscriptionReturned
     case invalidResponse
     
     var errorDescription: String? {
@@ -32,8 +31,6 @@ enum TranscriptionError: Error, LocalizedError {
             return "Transcription timed out."
         case .apiRequestFailed(let statusCode, let message):
             return "Server error (\(statusCode)): \(message)"
-        case .noTranscriptionReturned:
-            return "The server didn't return any text."
         case .invalidResponse:
             return "Received an unexpected response from the server."
         }
@@ -86,7 +83,7 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
 
     init(
         apiKeyProvider: @escaping APIKeyProvider,
-        configurationProvider: @escaping @Sendable () -> CloudTranscriptionConfiguration = { .load() },
+        configurationProvider: @escaping @Sendable () -> CloudTranscriptionConfiguration,
         uploadHandler: @escaping UploadHandler
     ) {
         self.session = CloudTranscriptionProvider.makeSession()
@@ -99,7 +96,6 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 120
         config.timeoutIntervalForResource = 600
-        config.waitsForConnectivity = true
         config.allowsExpensiveNetworkAccess = true
         config.allowsConstrainedNetworkAccess = true
         return URLSession(configuration: config)
@@ -210,12 +206,6 @@ actor CloudTranscriptionProvider: TranscriptionProvider {
         } catch {
             logger.error("Failed to decode response: \(error.localizedDescription)")
             throw TranscriptionError.invalidResponse
-        }
-        
-        // Check for empty transcription
-        guard !whisperResponse.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            logger.warning("API returned empty transcription")
-            throw TranscriptionError.noTranscriptionReturned
         }
         
         try Task.checkCancellation()
@@ -421,7 +411,5 @@ private struct APIErrorResponse: Codable {
     
     struct APIError: Codable {
         let message: String
-        let type: String?
-        let code: String?
     }
 }

@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import Carbon.HIToolbox
 @testable import OpenDictation
 
 @MainActor
@@ -254,5 +255,19 @@ final class TextInsertionTests: XCTestCase {
             pasteboard.writeObjects(pasteboardItems),
             "Failed to restore pasteboard contents"
         )
+    }
+
+    func testPasteKeyCodeFollowsKeyboardLayout() throws {
+        let cases: [(String, Int)] = [
+            ("com.apple.keylayout.US", kVK_ANSI_V),
+            ("com.apple.keylayout.Dvorak", kVK_ANSI_Period),
+            ("com.apple.keylayout.DVORAK-QWERTYCMD", kVK_ANSI_V)
+        ]
+        for (layoutID, expected) in cases {
+            let filter = [kTISPropertyInputSourceID as String: layoutID] as CFDictionary
+            let layouts = TISCreateInputSourceList(filter, true).takeRetainedValue() as? [TISInputSource]
+            let layout = try XCTUnwrap(layouts?.first, layoutID)
+            XCTAssertEqual(TextInsertionService.pasteKeyCode(in: layout), CGKeyCode(expected), layoutID)
+        }
     }
 }
