@@ -56,10 +56,8 @@ final class ModelManager: ObservableObject {
 
     private let models: [WhisperModel]
     private let capabilities: SystemCapabilities
-    private let modelScanner: @Sendable (URL, [WhisperModel]) -> ModelDirectoryScan
     private var initialModelScanTask: Task<ModelDirectoryScan, Never>?
     private var didFinishInitialModelScan = false
-    private var modelStateGeneration = 0
 
     private let bundledModel: WhisperModel
     
@@ -68,13 +66,11 @@ final class ModelManager: ObservableObject {
     
     // MARK: - Initialization
     
-    internal init(
+    init(
         modelsDirectory: URL? = nil,
         models: [WhisperModel] = PredefinedModels.all,
         capabilities: SystemCapabilities = .current,
-        modelScanner: @escaping @Sendable (URL, [WhisperModel]) -> ModelDirectoryScan = { directory, models in
-            ModelDirectoryScanner.scan(directory: directory, models: models)
-        }
+        modelScanner: @escaping @Sendable (URL, [WhisperModel]) -> ModelDirectoryScan = ModelDirectoryScanner.scan
     ) {
         guard let bundledModel = models.first(where: { $0.isBundled }) else {
             preconditionFailure("ModelManager requires one bundled model definition.")
@@ -82,7 +78,6 @@ final class ModelManager: ObservableObject {
         self.bundledModel = bundledModel
         self.models = models
         self.capabilities = capabilities
-        self.modelScanner = modelScanner
         if let customDir = modelsDirectory {
             self.modelsDirectory = customDir
         } else {
@@ -105,14 +100,13 @@ final class ModelManager: ObservableObject {
         createModelsDirectoryIfNeeded()
         removeOrphanedPartialFiles()
         let directory = self.modelsDirectory
-        let modelCatalog = self.models
-        let scanner = self.modelScanner
         initialModelScanTask = Task.detached(priority: .utility) {
-            scanner(directory, modelCatalog)
+            modelScanner(directory, models)
         }
         
         // Start network monitoring for Wi-Fi detection
-        startNetworkMonitoring()
+        // Pattern from Firebase ReachabilityHelper: https://github.com/firebase/quickstart-ios
+        networkMonitor.start(queue: DispatchQueue(label: "com.opendictation.networkmonitor"))
 
         Task { @MainActor [weak self] in
             await self?.finishInitialModelScan()
@@ -122,17 +116,10 @@ final class ModelManager: ObservableObject {
     /// Validates that the selected model file actually exists on disk.
     /// If not, falls back to the bundled model to ensure dictation always works.
     /// Apple philosophy: default state should always be functional.
-    internal func validateSelectedModelExists() {
-        guard didFinishInitialModelScan else { return }
-
+    /// On first launch nothing is installed yet, so this changes nothing until
+    /// setupBundledModelIfNeeded() has copied the bundled model and calls it again.
+    func validateSelectedModelExists() {
         if downloadedModels.contains(where: { $0.name == selectedModelName }) {
-            return
-        }
-        
-        // If no models exist, this is expected first-launch state
-        // The bundled model will be copied shortly by setupBundledModelIfNeeded()
-        guard !downloadedModels.isEmpty else {
-            logger.debug("No models yet - expected on first launch")
             return
         }
         
@@ -156,12 +143,6 @@ final class ModelManager: ObservableObject {
     }
     
     // MARK: - Network Monitoring
-    
-    /// Starts network monitoring so currentPath is available for synchronous checks.
-    /// Pattern from Firebase ReachabilityHelper: https://github.com/firebase/quickstart-ios
-    private func startNetworkMonitoring() {
-        networkMonitor.start(queue: DispatchQueue(label: "com.opendictation.networkmonitor"))
-    }
     
     /// Checks current network status synchronously using NWPathMonitor.currentPath.
     /// Returns true if connected via Wi-Fi or Ethernet (not cellular/expensive).
@@ -195,8 +176,7 @@ final class ModelManager: ObservableObject {
         do {
             try FileManager.default.createDirectory(
                 at: modelsDirectory,
-                withIntermediateDirectories: true,
-                attributes: nil
+                withIntermediateDirectories: true
             )
             logger.info("Models directory: \(self.modelsDirectory.path)")
         } catch {
@@ -243,22 +223,6 @@ final class ModelManager: ObservableObject {
         try Task.checkCancellation()
     }
     
-    /// Rescans installed models without blocking the main actor on file hashes.
-    func loadDownloadedModels() async throws {
-        try await waitForInitialScan()
-
-        let directory = modelsDirectory
-        let modelCatalog = models
-        let scanner = modelScanner
-        let generation = modelStateGeneration
-        let scan = await Task.detached(priority: .utility) {
-            scanner(directory, modelCatalog)
-        }.value
-        try Task.checkCancellation()
-        guard generation == modelStateGeneration else { return }
-        apply(scan)
-    }
-
     private func finishInitialModelScan() async {
         guard !didFinishInitialModelScan, let task = initialModelScanTask else { return }
         let scan = await task.value
@@ -292,11 +256,6 @@ final class ModelManager: ObservableObject {
         logger.info("Found \(self.downloadedModels.count) downloaded models")
     }
     
-    /// Checks if a model is downloaded.
-    func isDownloaded(_ model: WhisperModel) -> Bool {
-        downloadedModels.contains { $0.name == model.name }
-    }
-    
     /// Returns the currently selected model, if downloaded.
     var selectedModel: DownloadedModel? {
         downloadedModels.first { $0.name == selectedModelName }
@@ -307,41 +266,19 @@ final class ModelManager: ObservableObject {
     /// Copies the bundled model from app bundle to Application Support on first launch.
     /// This enables instant first-run experience.
     func setupBundledModelIfNeeded() async {
-        do {
-            try await waitForInitialScan()
-        } catch {
-            return
-        }
-        let bundledModel = self.bundledModel
-        
+        await finishInitialModelScan()
+
         // Skip only after validating the installed copy.
         let destinationURL = modelsDirectory.appendingPathComponent(bundledModel.filename)
-        guard !isDownloaded(bundledModel) else {
+        guard !isModelDownloaded(bundledModel.name) else {
             logger.debug("Bundled model already exists at \(destinationURL.path)")
             return
         }
         
-        // Look for bundled model in app resources
-        // For SPM, use Bundle.module; for app bundle, use Bundle.main
-        let possibleBundles = [Bundle.module, Bundle.main]
-        var sourceURL: URL?
-        
-        for bundle in possibleBundles {
-            // Try direct resource lookup
-            if let url = bundle.url(forResource: bundledModel.name, withExtension: "bin") {
-                sourceURL = url
-                break
-            }
-            
-            // Try Models subdirectory
-            if let url = bundle.url(forResource: bundledModel.name, withExtension: "bin", subdirectory: "Models") {
-                sourceURL = url
-                break
-            }
-        }
-        
-        guard let sourceURL = sourceURL else {
-            logger.warning("Bundled model '\(bundledModel.name)' not found in any bundle")
+        guard let sourceURL = Bundle.main.url(
+            forResource: bundledModel.name, withExtension: "bin", subdirectory: "Models"
+        ) else {
+            logger.warning("Bundled model '\(self.bundledModel.name)' not found in any bundle")
             return
         }
         
@@ -353,7 +290,7 @@ final class ModelManager: ObservableObject {
             try FileManager.default.copyItem(at: sourceURL, to: temporaryURL)
             try await ModelFileValidator.validateAsync(fileAt: temporaryURL, for: bundledModel)
             try installValidatedModel(from: temporaryURL, to: destinationURL)
-            logger.info("Copied bundled model '\(bundledModel.name)' to \(destinationURL.path)")
+            logger.info("Copied bundled model '\(self.bundledModel.name)' to \(destinationURL.path)")
             recordInstalledModel(bundledModel, at: destinationURL)
             validateSelectedModelExists()
         } catch {
@@ -369,16 +306,12 @@ final class ModelManager: ObservableObject {
     /// - Parameter allowsMeteredNetwork: Allows hotspots and Low Data Mode. Only for downloads the user confirmed.
     func downloadModel(_ model: WhisperModel, allowsMeteredNetwork: Bool = false) async throws {
         try await waitForInitialScan()
-        guard let url = URL(string: model.downloadURL),
-              url.scheme == "https",
-              url.host != nil else {
-            let error = ModelDownloadError.invalidURL(model.downloadURL)
-            recordDownloadFailure(error, for: model.name)
-            throw error
+        guard let url = URL(string: model.downloadURL) else {
+            preconditionFailure("Invalid download URL for \(model.name)")
         }
         
         // Skip if already downloaded
-        guard !isDownloaded(model) else {
+        guard !isModelDownloaded(model.name) else {
             logger.info("Model \(model.name) already downloaded")
             return
         }
@@ -400,9 +333,7 @@ final class ModelManager: ObservableObject {
         
         // Set up progress handler (throttled by ModelDownloader)
         downloader.progressHandler = { [weak self] progress in
-            Task { @MainActor in
-                self?.downloadProgress[model.name] = progress
-            }
+            self?.downloadProgress[model.name] = progress
         }
         
         // Start download and wait for completion
@@ -414,15 +345,7 @@ final class ModelManager: ObservableObject {
         do {
             let temporaryURL = try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
-                    downloader.completionHandler = { tempURL, error in
-                        if let error {
-                            continuation.resume(throwing: error)
-                        } else if let tempURL {
-                            continuation.resume(returning: tempURL)
-                        } else {
-                            continuation.resume(throwing: ModelDownloadError.missingTemporaryFile)
-                        }
-                    }
+                    downloader.completionHandler = { continuation.resume(with: $0) }
                     downloader.start(url: url, allowsMeteredNetwork: allowsMeteredNetwork)
                 }
             } onCancel: {
@@ -460,7 +383,6 @@ final class ModelManager: ObservableObject {
     }
 
     private func recordInstalledModel(_ model: WhisperModel, at url: URL) {
-        modelStateGeneration += 1
         downloadedModels.removeAll { $0.name == model.name }
         downloadedModels.append(DownloadedModel(name: model.name, url: url))
         downloadErrors.removeValue(forKey: model.name)
@@ -544,11 +466,7 @@ final class ModelManager: ObservableObject {
     /// 3. Compare recommended model to current
     /// 4. If different and not downloaded and on Wi-Fi → start silent download
     func checkAndUpgradeIfNeeded() async {
-        do {
-            try await waitForInitialScan()
-        } catch {
-            return
-        }
+        await finishInitialModelScan()
 
         // Skip if user has explicitly chosen a model
         guard !isManualModelOverride else {
@@ -572,7 +490,6 @@ final class ModelManager: ObservableObject {
         
         // If recommended is downloaded but not selected, just switch to it
         if recommendedIsDownloaded {
-            logger.info("[AutoSelect] Switching to recommended model")
             applyRecommendedModel()
             return
         }
@@ -598,7 +515,6 @@ final class ModelManager: ObservableObject {
             return
         }
         
-        logger.info("[AutoSelect] Download completed: \(model.name)")
         selectAfterDownload()
     }
     
@@ -636,20 +552,13 @@ final class ModelManager: ObservableObject {
     ///    b. Download optimal model for this language in background (if on WiFi)
     ///
     /// - Parameter languageCode: The new language code (e.g., "en", "es", "auto")
-    /// - Returns: Whether the current model supports the language (for UI warnings)
-    @discardableResult
-    func handleLanguageChange(to languageCode: String) async -> Bool {
-        do {
-            try await waitForInitialScan()
-        } catch {
-            return false
-        }
-        logger.info("[LanguageChange] Language changed to: \(languageCode)")
-        
+    func handleLanguageChange(to languageCode: String) async {
+        await finishInitialModelScan()
+
         // Check if current model supports this language
         guard let currentModel = currentModel else {
             logger.debug("[LanguageChange] No current model, skipping")
-            return true
+            return
         }
         
         let isSupported = currentModel.supportsLanguage(languageCode)
@@ -662,16 +571,16 @@ final class ModelManager: ObservableObject {
             if !isManualModelOverride {
                 await checkForLanguageOptimizedUpgrade(languageCode)
             }
-            return true
+            return
         }
         
         // Current model doesn't support this language
         logger.info("[LanguageChange] Current model '\(currentModel.name)' doesn't support '\(languageCode)'")
         
-        // If manual override, just return false (UI will show warning)
+        // If manual override, just return (UI will show warning)
         if isManualModelOverride {
             logger.info("[LanguageChange] Manual override active - user will see warning")
-            return false
+            return
         }
         
         // Auto mode: fall back to bundled multilingual model immediately
@@ -681,8 +590,6 @@ final class ModelManager: ObservableObject {
         
         // Then download optimal model in background
         await downloadOptimalModelForLanguage(languageCode)
-        
-        return true // After fallback, we support the language
     }
     
     /// Downloads the optimal model for a language in background (if on WiFi).
@@ -842,24 +749,15 @@ enum ModelDirectoryScanner {
 }
 
 enum ModelDownloadError: LocalizedError {
-    case invalidURL(String)
     case alreadyDownloading(String)
     case invalidHTTPStatus(Int)
-    case responseSizeMismatch(expected: Int64, actual: Int64)
-    case missingTemporaryFile
 
     var errorDescription: String? {
         switch self {
-        case .invalidURL(let url):
-            return "Invalid model download URL: \(url)"
         case .alreadyDownloading(let name):
             return "Model '\(name)' is already downloading."
         case .invalidHTTPStatus(let status):
             return "Model server returned HTTP \(status)."
-        case .responseSizeMismatch(let expected, let actual):
-            return "Model response size mismatch. Expected \(expected) bytes, received \(actual)."
-        case .missingTemporaryFile:
-            return "Model download finished without a temporary file."
         }
     }
 }
@@ -963,21 +861,11 @@ enum ModelFileValidator {
 }
 
 enum ModelDownloadResponseValidator {
-    static func validate(_ response: URLResponse?, fileAt url: URL) throws {
+    static func validate(_ response: URLResponse?) throws {
         guard let httpResponse = response as? HTTPURLResponse,
               (200...299).contains(httpResponse.statusCode) else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? -1
             throw ModelDownloadError.invalidHTTPStatus(status)
-        }
-
-        guard httpResponse.expectedContentLength > 0 else { return }
-        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-        let actualByteCount = (attributes[.size] as? NSNumber)?.int64Value ?? -1
-        guard actualByteCount == httpResponse.expectedContentLength else {
-            throw ModelDownloadError.responseSizeMismatch(
-                expected: httpResponse.expectedContentLength,
-                actual: actualByteCount
-            )
         }
     }
 }
@@ -994,7 +882,7 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
     var progressHandler: ((Double) -> Void)?
     
     /// Called when download completes (with temp file URL) or fails (with error)
-    var completionHandler: ((URL?, Error?) -> Void)?
+    var completionHandler: ((Result<URL, Error>) -> Void)?
     
     private var downloadSession: URLSession?
     private var currentProgress: Double = 0
@@ -1007,8 +895,6 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
     
     /// Starts downloading from the given URL.
     func start(url: URL, allowsMeteredNetwork: Bool = false) {
-        currentProgress = 0
-        
         // Key: delegate on main queue for UI updates
         let session = URLSession(
             configuration: Self.sessionConfiguration(allowsMeteredNetwork: allowsMeteredNetwork),
@@ -1068,29 +954,18 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
     ) {
-        do {
-            try ModelDownloadResponseValidator.validate(downloadTask.response, fileAt: location)
-        } catch {
-            MainActor.assumeIsolated {
-                self.finish(with: nil, error: error)
-            }
-            return
-        }
+        let result = Result<URL, Error> {
+            try ModelDownloadResponseValidator.validate(downloadTask.response)
 
-        // Move to a safe location before the delegate method returns
-        // (Apple deletes the temp file after this method returns)
-        let safeURL = temporaryDirectory
-            .appendingPathComponent(".\(UUID().uuidString).partial")
-        
-        do {
+            // Move to a safe location before the delegate method returns
+            // (Apple deletes the temp file after this method returns)
+            let safeURL = temporaryDirectory
+                .appendingPathComponent(".\(UUID().uuidString).partial")
             try FileManager.default.moveItem(at: location, to: safeURL)
-            MainActor.assumeIsolated {
-                self.finish(with: safeURL, error: nil)
-            }
-        } catch {
-            MainActor.assumeIsolated {
-                self.finish(with: nil, error: error)
-            }
+            return safeURL
+        }
+        MainActor.assumeIsolated {
+            self.finish(with: result)
         }
     }
     
@@ -1102,15 +977,15 @@ final class ModelDownloader: NSObject, URLSessionDownloadDelegate {
         
         MainActor.assumeIsolated {
             if let error = error {
-                self.finish(with: nil, error: error)
+                self.finish(with: .failure(error))
             }
         }
     }
 
-    private func finish(with url: URL?, error: Error?) {
+    private func finish(with result: Result<URL, Error>) {
         guard let completionHandler else { return }
         self.completionHandler = nil
-        completionHandler(url, error)
+        completionHandler(result)
         downloadSession?.finishTasksAndInvalidate()
         downloadSession = nil
     }

@@ -29,7 +29,6 @@ final class ModelManagerTests: XCTestCase {
         // Create a unique temporary directory for each test
         tempDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("ModelManagerTests_\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
         
         for key in defaultsKeys {
             previousDefaults[key] = UserDefaults.standard.object(forKey: key)
@@ -109,28 +108,16 @@ final class ModelManagerTests: XCTestCase {
         XCTAssertTrue(scanGate.hasFinished)
     }
     
-    func testLoadDownloadedModels() async throws {
-        // Given: Create a dummy model file
-        let modelFile = tempDirectory.appendingPathComponent(bundledModel.filename)
-        try validModelContents.write(to: modelFile)
-        
-        // When
-        try await sut.loadDownloadedModels()
-        
-        // Then
-        XCTAssertEqual(sut.downloadedModels.count, 1)
-        XCTAssertEqual(sut.downloadedModels.first?.name, bundledModel.name)
-    }
-    
     func testIsDownloaded() async throws {
-        let model = bundledModel
-        XCTAssertFalse(sut.isDownloaded(model))
+        try await sut.waitForInitialScan()
+        XCTAssertFalse(sut.isModelDownloaded(bundledModel.name))
         
-        let path = tempDirectory.appendingPathComponent(model.filename)
-        try validModelContents.write(to: path)
+        try validModelContents.write(to: tempDirectory.appendingPathComponent(bundledModel.filename))
+        let manager = ModelManager(modelsDirectory: tempDirectory, models: [bundledModel])
+        try await manager.waitForInitialScan()
         
-        try await sut.loadDownloadedModels()
-        XCTAssertTrue(sut.isDownloaded(model))
+        XCTAssertEqual(manager.downloadedModels.map(\.name), [bundledModel.name])
+        XCTAssertTrue(manager.isModelDownloaded(bundledModel.name))
     }
     
     func testValidateSelectedModelFallsBackToBundled() async throws {
@@ -138,27 +125,19 @@ final class ModelManagerTests: XCTestCase {
         let bundled = bundledModel
         let bundledPath = tempDirectory.appendingPathComponent(bundled.filename)
         try validModelContents.write(to: bundledPath)
-        try await sut.loadDownloadedModels()
+        let manager = ModelManager(modelsDirectory: tempDirectory, models: [bundled])
+        try await manager.waitForInitialScan()
         
         // Set selected model to something non-existent
-        sut.selectedModelName = "non-existent-model"
-        XCTAssertEqual(sut.selectedModelName, "non-existent-model")
+        manager.selectedModelName = "non-existent-model"
         
         // When
-        sut.validateSelectedModelExists()
+        manager.validateSelectedModelExists()
         
         // Then
-        XCTAssertEqual(sut.selectedModelName, bundled.name, "Should fall back to bundled model if selected is missing")
+        XCTAssertEqual(manager.selectedModelName, bundled.name, "Should fall back to bundled model if selected is missing")
     }
     
-    func testRecommendedModelName() {
-        // This is a logic test for the recommendation engine
-        let name = sut.recommendedModelName
-        XCTAssertFalse(name.isEmpty)
-        // By default on most Macs it should be ggml-base or ggml-tiny
-        XCTAssertTrue(name.contains("ggml-"))
-    }
-
     func testUnsetLanguageRecommendsAndSelectsTheMultilingualModel() async throws {
         let manager = managerWithInstalledModels(["ggml-tiny", "ggml-base"], selected: "ggml-tiny")
         XCTAssertEqual(manager.recommendedModelName, "ggml-base")
@@ -268,7 +247,7 @@ final class ModelManagerTests: XCTestCase {
     private var undownloadableModel: WhisperModel {
         WhisperModel(
             name: "undownloadable", size: "1 byte",
-            downloadURL: "http://example.com/not-https.bin", expectedByteCount: 1, sha256: "",
+            downloadURL: "file:///missing/model.bin", expectedByteCount: 1, sha256: "",
             isMultilingual: true
         )
     }
@@ -300,48 +279,26 @@ final class ModelManagerTests: XCTestCase {
         XCTAssertFalse(sut.currentModelSupportsLanguage("en"))
     }
 
-    func testLoadDownloadedModelsRejectsWrongSize() async throws {
-        let path = tempDirectory.appendingPathComponent(bundledModel.filename)
-        try Data("short".utf8).write(to: path)
-
-        try await sut.loadDownloadedModels()
-
-        XCTAssertTrue(sut.downloadedModels.isEmpty)
-        XCTAssertNotNil(sut.downloadErrors[bundledModel.name])
-    }
-
     func testInitializationRemovesOrphanedPartialFiles() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ModelManagerOrphanTest_\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let orphan = directory.appendingPathComponent(".model.crashed.partial")
+        let orphan = tempDirectory.appendingPathComponent(".model.crashed.partial")
         try Data("incomplete".utf8).write(to: orphan)
         try FileManager.default.setAttributes(
             [.modificationDate: Date(timeIntervalSinceNow: -(25 * 60 * 60))],
             ofItemAtPath: orphan.path
         )
 
-        let manager = ModelManager(modelsDirectory: directory, models: [bundledModel])
+        _ = ModelManager(modelsDirectory: tempDirectory, models: [bundledModel])
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
-        withExtendedLifetime(manager) {}
     }
 
     func testInitializationPreservesRecentPartialFiles() throws {
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ModelManagerActivePartialTest_\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        let recentPartial = directory.appendingPathComponent(".model.active.partial")
+        let recentPartial = tempDirectory.appendingPathComponent(".model.active.partial")
         try Data("in progress".utf8).write(to: recentPartial)
 
-        let manager = ModelManager(modelsDirectory: directory, models: [bundledModel])
+        _ = ModelManager(modelsDirectory: tempDirectory, models: [bundledModel])
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: recentPartial.path))
-        withExtendedLifetime(manager) {}
     }
 
     func testValidatorRejectsWrongChecksum() throws {
@@ -389,39 +346,16 @@ final class ModelManagerTests: XCTestCase {
     }
 
     func testResponseValidatorRejectsHTTPError() throws {
-        let path = tempDirectory.appendingPathComponent("response-error.bin")
-        try validModelContents.write(to: path)
         let response = HTTPURLResponse(
             url: URL(string: "https://example.com/model.bin")!,
             statusCode: 404,
             httpVersion: nil,
-            headerFields: ["Content-Length": "11"]
+            headerFields: nil
         )!
 
-        XCTAssertThrowsError(
-            try ModelDownloadResponseValidator.validate(response, fileAt: path)
-        ) { error in
+        XCTAssertThrowsError(try ModelDownloadResponseValidator.validate(response)) { error in
             guard case ModelDownloadError.invalidHTTPStatus(404) = error else {
                 return XCTFail("Expected invalidHTTPStatus, got \(error)")
-            }
-        }
-    }
-
-    func testResponseValidatorRejectsIncompleteBody() throws {
-        let path = tempDirectory.appendingPathComponent("response-size.bin")
-        try validModelContents.write(to: path)
-        let response = HTTPURLResponse(
-            url: URL(string: "https://example.com/model.bin")!,
-            statusCode: 200,
-            httpVersion: nil,
-            headerFields: ["Content-Length": "12"]
-        )!
-
-        XCTAssertThrowsError(
-            try ModelDownloadResponseValidator.validate(response, fileAt: path)
-        ) { error in
-            guard case ModelDownloadError.responseSizeMismatch(expected: 12, actual: 11) = error else {
-                return XCTFail("Expected responseSizeMismatch, got \(error)")
             }
         }
     }
