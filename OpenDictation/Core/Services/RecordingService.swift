@@ -28,13 +28,13 @@ enum RecordingError: Error, LocalizedError {
 
 /// Records 16 kHz, mono, 16-bit PCM WAV files for transcription.
 @MainActor
-final class RecordingService: NSObject, ObservableObject {
+final class RecordingService: ObservableObject {
     static let shared = RecordingService()
 
     @Published private(set) var audioLevel: Float = 0
 
     /// Called after an active recording fails and its partial file is removed.
-    var onRecordingError: ((RecordingError, URL?) -> Void)?
+    var onRecordingError: ((RecordingError) -> Void)?
 
     private enum AudioMetering {
         static let minimumDecibels: Float = -35
@@ -51,22 +51,11 @@ final class RecordingService: NSObject, ObservableObject {
     private var levelTimer: Timer?
     private var recordingURL: URL?
 
-    private override init() {
-        super.init()
-    }
+    private init() {}
 
     /// Starts recording with the microphone saved in user preferences.
     func startRecording() throws {
-        let inputDeviceUID = UserDefaults.standard.string(
-            forKey: AudioInputDeviceManager.preferenceKey
-        ) ?? ""
-        try startRecording(inputDeviceUID: inputDeviceUID)
-    }
-
-    /// Starts recording with a stable Core Audio device UID.
-    /// Pass an empty UID to use the current system default input.
-    func startRecording(inputDeviceUID: String) throws {
-        guard checkMicrophonePermission() else {
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             logger.error("Microphone permission denied")
             throw RecordingError.microphonePermissionDenied
         }
@@ -74,6 +63,10 @@ final class RecordingService: NSObject, ObservableObject {
             throw RecordingError.alreadyRecording
         }
 
+        // An empty UID means the current system default input.
+        let inputDeviceUID = UserDefaults.standard.string(
+            forKey: AudioInputDeviceManager.preferenceKey
+        ) ?? ""
         if !inputDeviceUID.isEmpty {
             guard AudioInputDeviceManager.shared.isInputDeviceAvailable(
                 withUID: inputDeviceUID
@@ -81,8 +74,6 @@ final class RecordingService: NSObject, ObservableObject {
                 throw RecordingError.inputDeviceUnavailable
             }
         }
-
-        deleteRecording()
 
         let recordingID = UUID()
         let url = FileManager.default.temporaryDirectory
@@ -107,8 +98,8 @@ final class RecordingService: NSObject, ObservableObject {
     }
 
     /// Stops recording and returns its file after the WAV header is finalized.
-    @discardableResult
-    func stopRecording() -> URL? {
+    /// Returns nil when nothing was recording. A recording that can't be finalized is deleted.
+    func stopRecording() throws -> URL? {
         stopLevelMetering()
         guard let recorder else { return nil }
 
@@ -122,18 +113,13 @@ final class RecordingService: NSObject, ObservableObject {
             if let recordingURL {
                 deleteRecording(at: recordingURL)
             }
-            return nil
+            throw RecordingError.recordingFailed(stopError)
         }
 
         if let recordingURL {
             logger.info("Recording stopped: \(recordingURL.path)")
         }
         return recordingURL
-    }
-
-    func deleteRecording() {
-        guard let recordingURL else { return }
-        deleteRecording(at: recordingURL)
     }
 
     /// Deletes exactly the supplied file. A different active recording remains tracked.
@@ -155,20 +141,15 @@ final class RecordingService: NSObject, ObservableObject {
     private func handleRecordingFailure(_ error: Error, recordingID: UUID) {
         guard activeRecordingID == recordingID else { return }
 
-        stopLevelMetering()
-        _ = recorder?.stop()
-        recorder = nil
-        activeRecordingID = nil
-        audioLevel = 0
-
         let failedURL = recordingURL
+        _ = try? stopRecording()
         if let failedURL {
             deleteRecording(at: failedURL)
         }
 
         let recordingError = RecordingError.recordingFailed(error)
         logger.error("\(recordingError.localizedDescription, privacy: .public)")
-        onRecordingError?(recordingError, failedURL)
+        onRecordingError?(recordingError)
     }
 
     private func startLevelMetering() {
@@ -191,11 +172,8 @@ final class RecordingService: NSObject, ObservableObject {
     }
 
     private func updateAudioLevel() {
-        guard let averagePower = recorder?.averagePower else {
-            audioLevel = 0
-            return
-        }
-        guard averagePower >= AudioMetering.minimumDecibels else {
+        guard let averagePower = recorder?.averagePower,
+              averagePower >= AudioMetering.minimumDecibels else {
             audioLevel = 0
             return
         }
@@ -212,10 +190,6 @@ final class RecordingService: NSObject, ObservableObject {
 
         let oldWeight = 1 - AudioMetering.smoothingFactor
         audioLevel = audioLevel * oldWeight + boostedLevel * AudioMetering.smoothingFactor
-    }
-
-    private func checkMicrophonePermission() -> Bool {
-        AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
     }
 }
 
@@ -249,7 +223,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
     }
 
     private let url: URL
-    private let failureHandler: @Sendable (AudioQueueOperationError) -> Void
+    private let failureHandler: @Sendable (CoreAudioOperationError) -> Void
     private let callbackQueue = DispatchQueue(label: "com.opendictation.audio-input")
     private let lock = NSLock()
 
@@ -258,13 +232,12 @@ private final class AudioQueueRecorder: @unchecked Sendable {
     private var nextPacket: Int64 = 0
     private var acceptsBuffers = false
     private var isStopping = false
-    private var didReportFailure = false
-    private var recordingError: AudioQueueOperationError?
+    private var recordingError: CoreAudioOperationError?
     private var isRunningListenerInstalled = false
 
     init(
         url: URL,
-        failureHandler: @escaping @Sendable (AudioQueueOperationError) -> Void
+        failureHandler: @escaping @Sendable (CoreAudioOperationError) -> Void
     ) {
         self.url = url
         self.failureHandler = failureHandler
@@ -286,7 +259,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
             operation: "create the input queue"
         )
         guard let createdQueue else {
-            throw AudioQueueOperationError(
+            throw CoreAudioOperationError(
                 operation: "create the input queue",
                 status: kAudioQueueErr_InvalidQueueType
             )
@@ -310,7 +283,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
                 operation: "create the WAV file"
             )
             guard let file else {
-                throw AudioQueueOperationError(
+                throw CoreAudioOperationError(
                     operation: "create the WAV file",
                     status: kAudioFileUnspecifiedError
                 )
@@ -351,7 +324,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
                     operation: "allocate an input buffer"
                 )
                 guard let buffer else {
-                    throw AudioQueueOperationError(
+                    throw CoreAudioOperationError(
                         operation: "allocate an input buffer",
                         status: kAudioQueueErr_InvalidBuffer
                     )
@@ -408,7 +381,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
         if let queue {
             let flushStatus = AudioQueueFlush(queue)
             if flushStatus != noErr {
-                firstError = AudioQueueOperationError(
+                firstError = CoreAudioOperationError(
                     operation: "flush final recorded audio",
                     status: flushStatus
                 )
@@ -416,7 +389,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
 
             let stopStatus = AudioQueueStop(queue, true)
             if firstError == nil, stopStatus != noErr {
-                firstError = AudioQueueOperationError(
+                firstError = CoreAudioOperationError(
                     operation: "stop the input queue",
                     status: stopStatus
                 )
@@ -434,7 +407,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
 
             let disposeStatus = AudioQueueDispose(queue, true)
             if firstError == nil, disposeStatus != noErr {
-                firstError = AudioQueueOperationError(
+                firstError = CoreAudioOperationError(
                     operation: "dispose the input queue",
                     status: disposeStatus
                 )
@@ -446,7 +419,6 @@ private final class AudioQueueRecorder: @unchecked Sendable {
         audioQueue = nil
         audioFile = nil
         isRunningListenerInstalled = false
-        isStopping = false
         let callbackError = recordingError
         lock.unlock()
 
@@ -457,7 +429,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
         if let file {
             let closeStatus = AudioFileClose(file)
             if firstError == nil, closeStatus != noErr {
-                firstError = AudioQueueOperationError(
+                firstError = CoreAudioOperationError(
                     operation: "finalize the WAV file",
                     status: closeStatus
                 )
@@ -496,18 +468,18 @@ private final class AudioQueueRecorder: @unchecked Sendable {
         }
 
         let enqueueStatus: OSStatus
-        if writeStatus == noErr, acceptsBuffers, !isStopping {
+        if writeStatus == noErr, !isStopping {
             enqueueStatus = AudioQueueEnqueueBuffer(queue, buffer, 0, nil)
         } else {
             enqueueStatus = noErr
         }
 
         let failureStatus = writeStatus != noErr ? writeStatus : enqueueStatus
-        let bufferError: AudioQueueOperationError?
+        let bufferError: CoreAudioOperationError?
         if failureStatus == noErr {
             bufferError = nil
         } else {
-            bufferError = AudioQueueOperationError(
+            bufferError = CoreAudioOperationError(
                 operation: writeStatus != noErr ? "write recorded audio" : "continue recording",
                 status: failureStatus
             )
@@ -517,7 +489,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
         lock.unlock()
 
         guard let bufferError else { return }
-        reportFailureOnce(bufferError)
+        failureHandler(bufferError)
     }
 
     private func selectInputDevice(_ uid: String, on queue: AudioQueueRef) throws {
@@ -535,7 +507,7 @@ private final class AudioQueueRecorder: @unchecked Sendable {
 
     fileprivate func runningStateChanged(on queue: AudioQueueRef) {
         lock.lock()
-        guard acceptsBuffers else {
+        guard acceptsBuffers, !isStopping else {
             lock.unlock()
             return
         }
@@ -548,41 +520,26 @@ private final class AudioQueueRecorder: @unchecked Sendable {
             &isRunning,
             &dataSize
         )
-        let stoppedUnexpectedly = !isStopping && status == noErr && isRunning == 0
-        let stateReadFailed = !isStopping && status != noErr
-        let stateError: AudioQueueOperationError?
-        if stateReadFailed {
-            stateError = AudioQueueOperationError(
+        let stateError: CoreAudioOperationError
+        if status != noErr {
+            stateError = CoreAudioOperationError(
                 operation: "read the input queue state",
                 status: status
             )
-        } else if stoppedUnexpectedly {
-            stateError = AudioQueueOperationError(
+        } else if isRunning == 0 {
+            stateError = CoreAudioOperationError(
                 operation: "keep the selected microphone connected",
                 status: kAudioQueueErr_InvalidDevice
             )
         } else {
-            stateError = nil
-        }
-        if stoppedUnexpectedly || stateReadFailed {
-            acceptsBuffers = false
-            recordingError = stateError
-        }
-        lock.unlock()
-
-        guard let stateError else { return }
-        reportFailureOnce(stateError)
-    }
-
-    private func reportFailureOnce(_ error: AudioQueueOperationError) {
-        lock.lock()
-        guard !didReportFailure else {
             lock.unlock()
             return
         }
-        didReportFailure = true
+        acceptsBuffers = false
+        recordingError = stateError
         lock.unlock()
-        failureHandler(error)
+
+        failureHandler(stateError)
     }
 
     private func disposePreparedResources() {
@@ -605,12 +562,6 @@ private final class AudioQueueRecorder: @unchecked Sendable {
             self.audioFile = nil
         }
     }
-
-    private func checkStatus(_ status: OSStatus, operation: String) throws {
-        guard status == noErr else {
-            throw AudioQueueOperationError(operation: operation, status: status)
-        }
-    }
 }
 
 private func audioQueueRunningStateChanged(
@@ -621,13 +572,4 @@ private func audioQueueRunningStateChanged(
     guard propertyID == kAudioQueueProperty_IsRunning, let userData else { return }
     let recorder = Unmanaged<AudioQueueRecorder>.fromOpaque(userData).takeUnretainedValue()
     recorder.runningStateChanged(on: queue)
-}
-
-private struct AudioQueueOperationError: LocalizedError, Sendable {
-    let operation: String
-    let status: OSStatus
-
-    var errorDescription: String? {
-        "Core Audio couldn't \(operation) (error \(status))."
-    }
 }

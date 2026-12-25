@@ -17,7 +17,6 @@ enum ParakeetModelVersion: String, CaseIterable, Hashable, Sendable {
 enum ParakeetError: LocalizedError, Sendable {
     case modelNotDownloaded(ParakeetModelVersion)
     case modelOperationInProgress
-    case unsupportedLanguage(String, ParakeetModelVersion)
 
     var errorDescription: String? {
         switch self {
@@ -25,8 +24,6 @@ enum ParakeetError: LocalizedError, Sendable {
             return "The Parakeet model is not downloaded. Download it in Settings before using it."
         case .modelOperationInProgress:
             return "Another Parakeet model operation is still running."
-        case .unsupportedLanguage(let language, _):
-            return "Language '\(language)' is not supported by this Parakeet model."
         }
     }
 }

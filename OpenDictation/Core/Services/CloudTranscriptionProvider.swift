@@ -45,7 +45,7 @@ enum TranscriptionError: Error, LocalizedError {
 ///
 /// Configuration is read from UserDefaults (baseURL, model, temperature, language)
 /// and Keychain (API key).
-final class CloudTranscriptionProvider: TranscriptionProvider, Sendable {
+final class CloudTranscriptionProvider: Sendable {
 
     typealias UploadHandler = @Sendable (URLRequest, Data) async throws -> (Data, URLResponse)
     typealias APIKeyProvider = @Sendable () throws -> String?

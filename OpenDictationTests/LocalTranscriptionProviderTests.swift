@@ -1,27 +1,7 @@
 import XCTest
 @testable import OpenDictation
 
-@MainActor
 final class LocalTranscriptionProviderTests: XCTestCase {
-    
-    private var sut: LocalTranscriptionProvider!
-    
-    override func setUp() async throws {
-        try await super.setUp()
-        sut = LocalTranscriptionProvider.shared
-    }
-    
-    override func tearDown() {
-        sut = nil
-        super.tearDown()
-    }
-    
-    // MARK: - Basic Tests
-    
-    func testInitialization() {
-        XCTAssertNotNil(sut)
-    }
-
     func testAudioLoaderReadsWAVWithExtraChunkAndResamplesTo16kHzMono() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("audio-loader-\(UUID().uuidString).wav")
@@ -48,24 +28,10 @@ final class LocalTranscriptionProviderTests: XCTestCase {
         }
     }
 
-    func testWhisperCancellationHandlerSignalsTheAbortState() async throws {
-        let state = WhisperCancellationState()
-        let transcription = Task.detached {
-            await withTaskCancellationHandler {
-                while !state.isCancelled {
-                    await Task.yield()
-                }
-                return state.isCancelled
-            } onCancel: {
-                state.cancel()
-            }
+    func testMissingModelThrowsModelLoadFailed() {
+        XCTAssertThrowsError(try WhisperContext.createContext(path: "/nonexistent/model.bin")) { error in
+            XCTAssertEqual(error as? WhisperError, .modelLoadFailed)
         }
-
-        await Task.yield()
-        transcription.cancel()
-        let observedCancellation = await transcription.value
-
-        XCTAssertTrue(observedCancellation)
     }
 
     private func makeStereoWAVWithJunkChunk(

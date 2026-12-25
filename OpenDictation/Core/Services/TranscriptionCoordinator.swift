@@ -138,7 +138,6 @@ actor TranscriptionCoordinator {
 
     /// Warms installed models only. Downloads require an explicit Settings action.
     func prewarmSelectedLocalModel() async {
-        guard !AppEnvironment.isRunningTests else { return }
         guard !isTranscribing, prewarmTask == nil else {
             needsPrewarm = true
             return
@@ -167,7 +166,7 @@ actor TranscriptionCoordinator {
                     break
                 }
             } catch {
-                // Settings owns visible readiness/error state; recording will report any load failure.
+                // Best effort: Settings shows Parakeet load errors; Whisper load errors surface on the next recording.
                 logger.info("Speech engine is not ready: \(error.localizedDescription)")
             }
         }

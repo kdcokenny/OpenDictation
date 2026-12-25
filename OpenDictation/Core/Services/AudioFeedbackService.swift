@@ -19,20 +19,13 @@ func AudioDeviceDuck(
 /// (same mechanism used by FaceTime/Siri) to lower other audio while our sounds play.
 final class AudioFeedbackService {
     
-    // MARK: - Logger
-    
     private let logger = Logger.app(category: "AudioFeedback")
-    
-    // MARK: - Constants
     
     private enum VolumeDucking {
         /// Ducked volume level (~10% / -20dB)
         static let duckedLevel: Float32 = 0.1
-        /// Normal volume level (full)
         static let normalLevel: Float32 = 1.0
-        /// Ramp duration when ducking (quick)
         static let duckRampDuration: Float32 = 0.1
-        /// Ramp duration when restoring (smooth transition)
         static let restoreRampDuration: Float32 = 0.3
     }
     
@@ -44,51 +37,27 @@ final class AudioFeedbackService {
     
     // MARK: - Volume Ducking State
     
-    /// Whether we currently have the volume ducked
-    private var isVolumeDucked = false
-    
-    /// The output device that is currently ducked.
-    private var duckedDeviceID: AudioDeviceID = kAudioObjectUnknown
+    /// The output device that is currently ducked. Nil while nothing is ducked.
+    private var duckedDeviceID: AudioDeviceID?
     
     // MARK: - Initialization
     
     init() {
-        // Load bundled macOS dictation sounds from SPM resource bundle
-        if let url = Bundle.module.url(forResource: "begin_record", withExtension: "caf", subdirectory: "Sounds") {
-            startSound = NSSound(contentsOf: url, byReference: false)
-            logger.debug("Loaded start sound")
-        } else {
-            logger.warning("Could not load begin_record.caf")
-        }
-        
-        if let url = Bundle.module.url(forResource: "end_record", withExtension: "caf", subdirectory: "Sounds") {
-            endSound = NSSound(contentsOf: url, byReference: false)
-            logger.debug("Loaded end sound")
-        } else {
-            logger.warning("Could not load end_record.caf")
-        }
-        
-        if let url = Bundle.module.url(forResource: "dictation_error", withExtension: "caf", subdirectory: "Sounds") {
-            errorSound = NSSound(contentsOf: url, byReference: false)
-            logger.debug("Loaded error sound")
-        } else {
-            logger.warning("Could not load dictation_error.caf")
-        }
+        startSound = loadSound("begin_record")
+        endSound = loadSound("end_record")
+        errorSound = loadSound("dictation_error")
     }
     
     // MARK: - Sound Playback
     
-    /// Play sound when recording starts.
     func playStartSound() {
         startSound?.play()
     }
     
-    /// Play sound when transcription succeeds.
     func playSuccessSound() {
         endSound?.play()
     }
     
-    /// Play sound when transcription fails.
     func playErrorSound() {
         errorSound?.play()
     }
@@ -101,37 +70,33 @@ final class AudioFeedbackService {
     
     // MARK: - Volume Ducking (using AudioDeviceDuck API)
     
-    /// Duck other audio during recording using CoreAudio's AudioDeviceDuck.
-    /// This lowers other audio by ~20dB while allowing our sounds to play at full volume.
-    /// Call this when recording starts.
     func duckVolume() {
-        guard !isVolumeDucked else { return }
+        guard duckedDeviceID == nil else { return }
         
         // The default output can change while the app runs, for example when headphones connect.
-        duckedDeviceID = getDefaultOutputDevice()
+        let deviceID = getDefaultOutputDevice()
         let status = AudioDeviceDuck(
-            duckedDeviceID,
+            deviceID,
             VolumeDucking.duckedLevel,
             nil,
             VolumeDucking.duckRampDuration
         )
         if status == noErr {
-            isVolumeDucked = true
+            duckedDeviceID = deviceID
             logger.debug("Volume ducked")
         } else {
             logger.warning("AudioDeviceDuck failed with status \(status)")
         }
     }
     
-    /// Restore audio volume after recording ends.
     /// Call this when recording stops (success, error, or cancel).
     func restoreVolume() {
-        guard isVolumeDucked else { return }
+        guard let deviceID = duckedDeviceID else { return }
         
         // A device that has gone away cannot be restored and must not block later ducking.
-        isVolumeDucked = false
+        duckedDeviceID = nil
         let status = AudioDeviceDuck(
-            duckedDeviceID,
+            deviceID,
             VolumeDucking.normalLevel,
             nil,
             VolumeDucking.restoreRampDuration
@@ -145,16 +110,20 @@ final class AudioFeedbackService {
     
     // MARK: - Private Helpers
     
-    /// Get the default output audio device ID
+    private func loadSound(_ name: String) -> NSSound? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "caf", subdirectory: "Sounds"),
+              let sound = NSSound(contentsOf: url, byReference: false) else {
+            logger.warning("Could not load \(name, privacy: .public).caf")
+            return nil
+        }
+        return sound
+    }
+    
     private func getDefaultOutputDevice() -> AudioDeviceID {
         var deviceID = kAudioObjectUnknown
         var propertySize = UInt32(MemoryLayout<AudioDeviceID>.size)
         
-        var propertyAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
+        var propertyAddress = AudioObjectPropertyAddress(kAudioHardwarePropertyDefaultOutputDevice)
         
         let status = AudioObjectGetPropertyData(
             AudioObjectID(kAudioObjectSystemObject),

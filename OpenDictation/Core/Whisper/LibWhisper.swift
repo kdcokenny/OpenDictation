@@ -1,9 +1,7 @@
 import Foundation
 import FluidAudio
 import os.log
-#if canImport(whisper)
 import whisper
-#endif
 
 /// Thread-safe wrapper for whisper.cpp context.
 /// Uses actor pattern to ensure whisper.cpp is only accessed from one thread at a time.
@@ -12,82 +10,57 @@ actor WhisperContext {
     
     // MARK: - Properties
     
-    private nonisolated(unsafe) var context: OpaquePointer?
-    private var vadModelPath: String?
+    private nonisolated(unsafe) let context: OpaquePointer
+    private let vadModelPath: String?
     
-    private let logger = Logger.app(category: "WhisperContext")
-    
-    // MARK: - Settings
-    
-    /// Language code for transcription (e.g., "en", "auto")
-    var language: String = "auto"
-    
-    /// Initial prompt to guide transcription
-    var initialPrompt: String?
-    
-    /// Temperature for sampling (0 = deterministic, 1 = more variation)
-    var temperature: Float = 0.0
-    
-    /// Whether to translate to English
-    var translateToEnglish: Bool = false
+    fileprivate static let logger = Logger.app(category: "WhisperContext")
     
     // MARK: - Lifecycle
     
-    private init() {}
-    
-    init(context: OpaquePointer) {
+    private init(context: OpaquePointer, vadModelPath: String?) {
         self.context = context
+        self.vadModelPath = vadModelPath
     }
     
     deinit {
-        if let context = context {
-            whisper_free(context)
+        whisper_free(context)
+        Self.logger.debug("Whisper context resources released")
+    }
+    
+    static func createContext(path: String) throws -> WhisperContext {
+        var params = whisper_context_default_params()
+        params.flash_attn = true
+        
+        guard let context = whisper_init_from_file_with_params(path, params) else {
+            logger.error("Failed to load model at \(path)")
+            throw WhisperError.modelLoadFailed
         }
-    }
-    
-    // MARK: - Factory
-    
-    /// Creates a new WhisperContext by loading a model from the given path.
-    static func createContext(path: String) async throws -> WhisperContext {
-        let whisperContext = WhisperContext()
-        try await whisperContext.initializeModel(path: path)
         
-        // Load VAD model from bundle resources
-        let vadModelPath = await VADModelManager.shared.getModelPath()
-        await whisperContext.setVADModelPath(vadModelPath)
-        
-        return whisperContext
-    }
-    
-    // MARK: - Configuration
-    
-    /// Configures transcription parameters.
-    /// Must be called before fullTranscribe().
-    func configure(
-        language: String = "auto",
-        temperature: Float = 0.0,
-        initialPrompt: String? = nil,
-        translateToEnglish: Bool = false
-    ) {
-        self.language = language
-        self.temperature = temperature
-        self.initialPrompt = initialPrompt
-        self.translateToEnglish = translateToEnglish
+        let vadModelURL = Bundle.main.url(
+            forResource: "ggml-silero-v5.1.2",
+            withExtension: "bin",
+            subdirectory: "Models"
+        )
+        if vadModelURL == nil {
+            logger.warning("VAD model not found in bundle - VAD will be disabled")
+        }
+        return WhisperContext(context: context, vadModelPath: vadModelURL?.path)
     }
     
     // MARK: - Transcription
     
     /// Performs full transcription on the provided audio samples.
-    /// - Parameter samples: Float32 audio samples (16kHz, mono)
-    /// - Returns: true if transcription succeeded, false otherwise
-    func fullTranscribe(samples: [Float]) async throws -> Bool {
+    /// - Parameters:
+    ///   - samples: Float32 audio samples (16kHz, mono)
+    ///   - language: Language code such as "en". Pass "auto" to detect the language.
+    ///   - initialPrompt: Optional text that guides the transcription style
+    func fullTranscribe(samples: [Float], language: String, initialPrompt: String?) async throws {
         let cancellationState = WhisperCancellationState()
-        return try await withTaskCancellationHandler {
-            if Task.isCancelled {
-                cancellationState.cancel()
-            }
-            return try runFullTranscription(
+        try await withTaskCancellationHandler {
+            try runFullTranscription(
                 samples: samples,
+                language: language,
+                initialPrompt: initialPrompt,
                 cancellationState: cancellationState
             )
         } onCancel: {
@@ -97,51 +70,38 @@ actor WhisperContext {
 
     private func runFullTranscription(
         samples: [Float],
+        language: String,
+        initialPrompt: String?,
         cancellationState: WhisperCancellationState
-    ) throws -> Bool {
-        guard let context = context else {
-            logger.error("No whisper context available")
-            return false
-        }
-        
-        let maxThreads = max(1, min(8, cpuCount() - 2))
+    ) throws {
+        let maxThreads = max(1, min(8, ProcessInfo.processInfo.processorCount - 2))
         var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
 
         // whisper.cpp reads these pointers for the duration of whisper_full.
         // Own their allocations until this function returns.
-        let languageBuffer = !language.isEmpty && language != "auto"
-            ? OwnedCString(language) : nil
-        let promptBuffer = initialPrompt.flatMap { prompt in
-            prompt.isEmpty ? nil : OwnedCString(prompt)
-        }
-        let vadPathBuffer = vadModelPath.map(OwnedCString.init)
+        let languageBuffer = language.isEmpty || language == "auto" ? nil : strdup(language)
+        let promptBuffer = initialPrompt.flatMap { $0.isEmpty ? nil : strdup($0) }
+        let vadPathBuffer = vadModelPath.flatMap { strdup($0) }
         defer {
-            languageBuffer?.deallocate()
-            promptBuffer?.deallocate()
-            vadPathBuffer?.deallocate()
+            free(languageBuffer)
+            free(promptBuffer)
+            free(vadPathBuffer)
         }
-        params.language = languageBuffer.map { UnsafePointer($0.pointer) }
-        params.initial_prompt = promptBuffer.map { UnsafePointer($0.pointer) }
+        params.language = UnsafePointer(languageBuffer)
+        params.initial_prompt = UnsafePointer(promptBuffer)
         
-        // Configure parameters
         params.print_realtime = false
         params.print_progress = false
         params.print_timestamps = false
         params.print_special = false
-        params.translate = translateToEnglish
+        params.translate = false
         params.n_threads = Int32(maxThreads)
         params.offset_ms = 0
         params.no_context = true
         params.single_segment = false
-        params.temperature = temperature
+        params.temperature = 0.0
 
-        let cancellationPointer = Unmanaged.passRetained(cancellationState).toOpaque()
-        defer {
-            Unmanaged<WhisperCancellationState>
-                .fromOpaque(cancellationPointer)
-                .release()
-        }
-        params.abort_callback_user_data = cancellationPointer
+        params.abort_callback_user_data = Unmanaged.passUnretained(cancellationState).toOpaque()
         params.abort_callback = { userData in
             guard let userData else { return false }
             let state = Unmanaged<WhisperCancellationState>
@@ -150,12 +110,9 @@ actor WhisperContext {
             return state.isCancelled
         }
         
-        whisper_reset_timings(context)
-        
-        // Configure VAD if model is available
         if let vadPathBuffer {
             params.vad = true
-            params.vad_model_path = UnsafePointer(vadPathBuffer.pointer)
+            params.vad_model_path = UnsafePointer(vadPathBuffer)
             
             var vadParams = whisper_vad_default_params()
             vadParams.threshold = 0.50
@@ -165,29 +122,23 @@ actor WhisperContext {
             vadParams.speech_pad_ms = 30
             vadParams.samples_overlap = 0.1
             params.vad_params = vadParams
-            
-            logger.debug("VAD enabled with threshold 0.50")
         } else {
             params.vad = false
-            logger.debug("VAD disabled (no model path)")
+            Self.logger.debug("VAD disabled (no model path)")
         }
         
-        // Run transcription
-        let success = whisper_full(context, params, samples, Int32(samples.count)) == 0
+        let status = whisper_full(context, params, samples, Int32(samples.count))
         if cancellationState.isCancelled {
             throw CancellationError()
         }
-        if !success {
-            logger.error("Failed to run whisper_full")
+        guard status == 0 else {
+            Self.logger.error("whisper_full failed with status \(status)")
+            throw WhisperError.transcriptionFailed
         }
-        
-        return success
     }
     
     /// Gets the transcription result from the last fullTranscribe call.
     func getTranscription() -> String {
-        guard let context = context else { return "" }
-        
         var transcription = ""
         let segmentCount = whisper_full_n_segments(context)
         
@@ -199,87 +150,20 @@ actor WhisperContext {
         
         return transcription
     }
-    
-    /// Releases all resources held by this context.
-    func releaseResources() {
-        if let context = context {
-            whisper_free(context)
-            self.context = nil
-        }
-        logger.debug("Whisper context resources released")
-    }
-    
-    // MARK: - Private
-    
-    private func initializeModel(path: String) throws {
-        var params = whisper_context_default_params()
-        
-        #if targetEnvironment(simulator)
-        params.use_gpu = false
-        logger.info("Running on simulator, using CPU")
-        #else
-        params.flash_attn = true
-        logger.info("Flash attention enabled for Metal")
-        #endif
-        
-        guard let context = whisper_init_from_file_with_params(path, params) else {
-            logger.error("Failed to load model at \(path)")
-            throw WhisperError.modelLoadFailed
-        }
-        
-        self.context = context
-        logger.info("Model loaded successfully from \(path)")
-    }
-    
-    private func setVADModelPath(_ path: String?) {
-        self.vadModelPath = path
-        if path != nil {
-            logger.debug("VAD model path set")
-        }
-    }
-}
-
-// MARK: - Helpers
-
-private func cpuCount() -> Int {
-    ProcessInfo.processInfo.processorCount
-}
-
-private struct OwnedCString {
-    let pointer: UnsafeMutablePointer<CChar>
-    private let count: Int
-
-    init(_ string: String) {
-        let bytes = Array(string.utf8CString)
-        count = bytes.count
-        pointer = .allocate(capacity: count)
-        bytes.withUnsafeBufferPointer { buffer in
-            pointer.initialize(from: buffer.baseAddress!, count: buffer.count)
-        }
-    }
-
-    func deallocate() {
-        pointer.deinitialize(count: count)
-        pointer.deallocate()
-    }
 }
 
 /// Thread-safe state shared with whisper.cpp's C abort callback.
-/// `runFullTranscription` retains it until `whisper_full` returns.
+/// `runFullTranscription` keeps it alive until `whisper_full` returns.
 final class WhisperCancellationState: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
 
     var isCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return cancelled
+        lock.withLock { cancelled }
     }
 
     func cancel() {
-        lock.lock()
-        cancelled = true
-        lock.unlock()
+        lock.withLock { cancelled = true }
     }
 }
 
@@ -291,6 +175,7 @@ func loadAudioSamples(from url: URL) throws -> [Float] {
     do {
         samples = try AudioConverter().resampleAudioFile(url)
     } catch {
+        WhisperContext.logger.error("Failed to load audio: \(error.localizedDescription)")
         throw WhisperError.audioLoadFailed
     }
 

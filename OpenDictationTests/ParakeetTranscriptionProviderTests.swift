@@ -3,10 +3,12 @@ import XCTest
 @testable import OpenDictation
 
 final class ParakeetTranscriptionProviderTests: XCTestCase {
-    func testCancellingPrewarmCancelsSharedModelLoad() async {
+    func testCancellingPrewarmCancelsModelLoad() async {
         let cancellation = CancellationProbe()
+        let loaderStarted = expectation(description: "loader started")
         let provider = ParakeetTranscriptionProvider(version: .v2) { _ in
-            try await withTaskCancellationHandler {
+            loaderStarted.fulfill()
+            return try await withTaskCancellationHandler {
                 try await Task.sleep(for: .seconds(1))
                 throw TestLoaderError.finishedWithoutCancellation
             } onCancel: {
@@ -17,7 +19,7 @@ final class ParakeetTranscriptionProviderTests: XCTestCase {
         let prewarm = Task {
             try await provider.prewarmIfInstalled()
         }
-        await Task.yield()
+        await fulfillment(of: [loaderStarted], timeout: 1)
         prewarm.cancel()
 
         do {

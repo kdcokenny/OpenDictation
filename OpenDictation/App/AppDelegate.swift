@@ -439,9 +439,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.recordingSessionID = nil
             
             // Stop recording and get audio URL
-            guard let audioURL = self.recordingService?.stopRecording() else {
-                self.logger.warning("No recording available")
-                sm.send(.transcriptionFailed(sessionID: sessionID, error: "No recording available"))
+            let audioURL: URL
+            do {
+                guard let recordedURL = try self.recordingService?.stopRecording() else {
+                    self.logger.warning("No recording available")
+                    sm.send(.transcriptionFailed(sessionID: sessionID, error: "No recording available"))
+                    return
+                }
+                audioURL = recordedURL
+            } catch {
+                sm.send(.transcriptionFailed(sessionID: sessionID, error: error.localizedDescription))
                 return
             }
             
@@ -514,16 +521,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
-        recordingService?.onRecordingError = { [weak self, weak sm] error, audioURL in
+        recordingService?.onRecordingError = { [weak self, weak sm] error in
             guard let self,
                   let sm,
                   let sessionID = sm.activeSessionID,
                   self.recordingSessionID == sessionID else { return }
 
             self.recordingSessionID = nil
-            if let audioURL {
-                self.recordingService?.deleteRecording(at: audioURL)
-            }
             sm.send(.transcriptionFailed(sessionID: sessionID, error: error.localizedDescription))
         }
         
@@ -814,7 +818,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard recordingSessionID == sessionID else { return }
 
         recordingSessionID = nil
-        if let audioURL = recordingService?.stopRecording() {
+        if let audioURL = try? recordingService?.stopRecording() {
             recordingService?.deleteRecording(at: audioURL)
         }
     }
@@ -834,7 +838,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             task.cancel()
         }
 
-        if let audioURL = recordingService?.stopRecording() {
+        if let audioURL = try? recordingService?.stopRecording() {
             recordingService?.deleteRecording(at: audioURL)
         }
 
