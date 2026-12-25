@@ -21,10 +21,6 @@ actor TranscriptionCoordinator {
         return TranscriptionMode(rawValue: value) ?? .local
     }
 
-    nonisolated func setMode(_ mode: TranscriptionMode) {
-        UserDefaults.standard.set(mode.rawValue, forKey: "transcriptionMode")
-    }
-
     nonisolated func selectedLocalEngine() throws -> LocalSpeechEngine {
         let value = UserDefaults.standard.string(forKey: "localSpeechEngine") ?? LocalSpeechEngine.whisper.rawValue
         guard let engine = LocalSpeechEngine(rawValue: value) else {
