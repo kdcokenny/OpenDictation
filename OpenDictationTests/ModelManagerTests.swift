@@ -26,7 +26,6 @@ final class ModelManagerTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         
-        // Create a unique temporary directory for each test
         tempDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("ModelManagerTests_\(UUID().uuidString)", isDirectory: true)
         
@@ -128,7 +127,6 @@ final class ModelManagerTests: XCTestCase {
         let manager = ModelManager(modelsDirectory: tempDirectory, models: [bundled])
         try await manager.waitForInitialScan()
         
-        // Set selected model to something non-existent
         manager.selectedModelName = "non-existent-model"
         
         // When

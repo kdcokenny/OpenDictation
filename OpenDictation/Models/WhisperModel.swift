@@ -19,7 +19,6 @@ struct WhisperModel: Sendable {
     /// SHA-256 digest from the pinned Hugging Face LFS object.
     let sha256: String
     
-    /// Whether this model supports multiple languages
     let isMultilingual: Bool
     
     /// Whether this model came from the app bundle (vs downloaded)
@@ -27,16 +26,13 @@ struct WhisperModel: Sendable {
     
     // MARK: - Computed Properties
     
-    /// The filename for this model (e.g., "ggml-tiny.en.bin")
     var filename: String {
         "\(name).bin"
     }
     
-    /// Checks if this model supports a given language code.
-    /// Multilingual models support all Whisper languages.
+    /// Multilingual models support every language in `WhisperLanguages.all`.
     /// English-only models (.en suffix) only support English.
     /// - Parameter languageCode: ISO 639-1 code (e.g., "en", "es") or "auto"
-    /// - Returns: true if model can transcribe this language well
     func supportsLanguage(_ languageCode: String) -> Bool {
         if languageCode == "auto" {
             return true
@@ -45,16 +41,14 @@ struct WhisperModel: Sendable {
     }
 }
 
-/// Represents a downloaded model on disk.
 struct DownloadedModel: Sendable {
     let name: String
     let url: URL
 }
 
-/// Language dictionaries for Whisper models.
 enum WhisperLanguages {
     
-    /// All supported languages (for multilingual models)
+    /// Languages accepted for multilingual models; a subset of what whisper.cpp supports.
     static let all: [String: String] = [
         "auto": "Auto-detect",
         "af": "Afrikaans",

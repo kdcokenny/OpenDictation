@@ -3,15 +3,11 @@ import KeyboardShortcuts
 import Sparkle
 import LaunchAtLogin
 
-/// Main settings view for Open Dictation.
-/// Provides configuration for shortcut, transcription mode, language, and API settings.
-/// Model selection is automatic based on system capabilities, with manual override in Advanced.
 struct SettingsView: View {
     static let windowSize = NSSize(width: 540, height: 700)
     
     // MARK: - State
     
-    /// Transcription mode (local/cloud)
     @AppStorage("transcriptionMode") private var transcriptionMode = TranscriptionMode.local
     
     /// Language setting - used by both local and cloud modes
@@ -22,16 +18,13 @@ struct SettingsView: View {
     @State private var isApiKeyVisible: Bool = false
     @State private var apiKeyError: String?
     
-    /// Cloud settings
     @AppStorage("baseURL") private var baseURL = CloudTranscriptionConfiguration.defaultBaseURL
     @AppStorage("model") private var cloudModel = CloudTranscriptionConfiguration.defaultModel
     @AppStorage("temperature") private var cloudTemperature: Double = 0.0
     
-    /// Controls section expansion
     @State private var isCloudAdvancedExpanded: Bool = false
     @State private var isLocalAdvancedExpanded: Bool = false
     
-    /// Model manager for download state
     @StateObject private var modelManager = ModelManager.shared
     @StateObject private var parakeetModels = ParakeetModelManager.shared
     @StateObject private var microphones = AudioInputDeviceManager.shared
@@ -77,7 +70,6 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 
-                // Show inline download progress when downloading recommended model
                 if transcriptionMode == .local, localEngine == .whisper,
                    let progress = modelManager.downloadProgress[modelManager.recommendedModelName] {
                     HStack(spacing: 8) {
@@ -103,7 +95,6 @@ struct SettingsView: View {
                     }
                 }
                 .onChange(of: language) { _, newLanguage in
-                    // Trigger smart model selection when language changes
                     Task {
                         if transcriptionMode == .local && localEngine == .whisper {
                             await modelManager.handleLanguageChange(to: newLanguage)
@@ -123,12 +114,10 @@ struct SettingsView: View {
                 }
             }
             
-            // MARK: Local Settings Section (Advanced)
             if transcriptionMode == .local {
                 localSettingsSection
             }
             
-            // MARK: Cloud Settings Section
             if transcriptionMode == .cloud {
                 cloudSettingsSection
             }
@@ -153,7 +142,6 @@ struct SettingsView: View {
             prepareSelectedEngine()
         }
         .onChange(of: transcriptionMode) { _, newValue in
-            // Load API key when user switches to cloud mode
             if newValue == .cloud {
                 loadApiKey()
             }
@@ -272,11 +260,9 @@ struct SettingsView: View {
             }
         }
         
-        // Advanced Cloud Settings
         Section {
             DisclosureGroup("Advanced", isExpanded: $isCloudAdvancedExpanded) {
                 VStack(alignment: .leading, spacing: 16) {
-                    // Base URL
                     VStack(alignment: .leading, spacing: 4) {
                         TextField("Base URL", text: $baseURL)
                             .textFieldStyle(.roundedBorder)
@@ -285,7 +271,6 @@ struct SettingsView: View {
                             .foregroundColor(.secondary)
                     }
                     
-                    // Model
                     VStack(alignment: .leading, spacing: 4) {
                         TextField("Model", text: $cloudModel)
                             .textFieldStyle(.roundedBorder)
@@ -294,7 +279,6 @@ struct SettingsView: View {
                             .foregroundColor(.secondary)
                     }
                     
-                    // Temperature Slider
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text("Temperature")
@@ -358,19 +342,14 @@ struct SettingsView: View {
 
 // MARK: - Advanced Model Settings View
 
-/// Advanced settings for manual model selection.
-/// Shows current model, recommended model, and allows manual override.
 struct AdvancedModelSettingsView: View {
     @ObservedObject var modelManager: ModelManager
     
-    /// Current language setting (to check model compatibility)
     @AppStorage("language") private var language = "auto"
     
-    /// Alert for download confirmation
     @State private var showDownloadAlert = false
     @State private var modelToDownload: WhisperModel?
     
-    /// Display name for current language
     private var languageDisplayName: String {
         WhisperLanguages.all[language] ?? language
     }
@@ -391,7 +370,6 @@ struct AdvancedModelSettingsView: View {
                     .foregroundStyle(.secondary)
             }
             
-            // Current model info
             HStack {
                 Text("Current")
                     .foregroundColor(.secondary)
@@ -401,7 +379,6 @@ struct AdvancedModelSettingsView: View {
                     .fontWeight(.medium)
             }
             
-            // Recommended model info
             HStack {
                 Text("Recommended")
                     .foregroundColor(.secondary)
@@ -441,7 +418,6 @@ struct AdvancedModelSettingsView: View {
             }
             .pickerStyle(.menu)
             
-            // Download progress or status
             if let progress = currentDownloadProgress {
                 HStack(spacing: 8) {
                     ProgressView(value: progress)
@@ -495,16 +471,13 @@ struct AdvancedModelSettingsView: View {
         return modelManager.isManualModelOverride ? nil : modelManager.downloadErrors[modelManager.recommendedModelName]
     }
     
-    /// Handles model selection, prompting for download if needed
     private func selectModel(_ modelName: String) {
-        // If already downloaded, just select it
         if modelManager.isModelDownloaded(modelName) {
             modelManager.selectModel(modelName)
             Task { await TranscriptionCoordinator.shared.prewarmSelectedLocalModel() }
             return
         }
         
-        // Need to download - show confirmation
         if let model = PredefinedModels.find(byName: modelName) {
             modelToDownload = model
             showDownloadAlert = true
@@ -514,7 +487,6 @@ struct AdvancedModelSettingsView: View {
 
 // MARK: - Updates Settings Section
 
-/// Settings section for automatic updates.
 /// Pattern from QuickRecorder/boring.notch - minimal @State with onChange sync.
 struct UpdatesSettingsSection: View {
     @State private var automaticallyChecksForUpdates = UpdateService.shared.updater.automaticallyChecksForUpdates

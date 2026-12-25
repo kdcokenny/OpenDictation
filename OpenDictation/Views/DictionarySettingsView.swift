@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Settings for vocabulary hints and transcript replacements.
 struct DictionarySettingsView: View {
     @AppStorage(TranscriptionOutputFilter.removeFillerWordsKey)
     private var removeFillerWords = false

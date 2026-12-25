@@ -1,17 +1,12 @@
 import Foundation
 
-/// Curated list of Whisper models.
-/// Models are downloaded from Hugging Face.
-/// Users don't see these directly - they select Quality + Language instead.
 enum PredefinedModels {
     
     /// Pinned Hugging Face revision. Keep it equal to WHISPER_TINY_REVISION in scripts/dependencies.env.
     private static let downloadBaseURL =
         "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1"
 
-    /// All available models (internal use)
     static let all: [WhisperModel] = [
-        // Fast tier - Multilingual (bundled - works for all languages)
         WhisperModel(
             name: "ggml-tiny",
             size: "75 MB",
@@ -22,7 +17,6 @@ enum PredefinedModels {
             isBundled: true
         ),
         
-        // Fast tier - English only
         WhisperModel(
             name: "ggml-tiny.en",
             size: "75 MB",
@@ -32,7 +26,6 @@ enum PredefinedModels {
             isMultilingual: false
         ),
         
-        // Balanced tier - English
         WhisperModel(
             name: "ggml-base.en",
             size: "142 MB",
@@ -42,7 +35,6 @@ enum PredefinedModels {
             isMultilingual: false
         ),
         
-        // Balanced tier - Multilingual
         WhisperModel(
             name: "ggml-base",
             size: "142 MB",
@@ -52,7 +44,6 @@ enum PredefinedModels {
             isMultilingual: true
         ),
         
-        // Best Quality tier - Multilingual only
         WhisperModel(
             name: "ggml-large-v3-turbo-q5_0",
             size: "547 MB",
@@ -63,27 +54,20 @@ enum PredefinedModels {
         )
     ]
     
-    /// Find a model by name
     static func find(byName name: String) -> WhisperModel? {
         all.first { $0.name == name }
     }
     
     // MARK: - Language-Aware Recommendations
     
-    /// Model tiers for capability-based selection
     enum ModelTier {
         case tiny
         case base
         case large
     }
     
-    /// Returns the recommended model for a language and hardware tier.
     /// Uses English-optimized models when appropriate, multilingual otherwise.
-    ///
-    /// - Parameters:
-    ///   - language: ISO 639-1 language code (e.g., "en", "es") or "auto"
-    ///   - tier: Hardware capability tier (tiny/base/large)
-    /// - Returns: The best model for this combination
+    /// - Parameter language: ISO 639-1 code (e.g., "en", "es") or "auto"
     static func recommendedModel(forLanguage language: String, tier: ModelTier) -> WhisperModel {
         let name = switch (tier, language == "en") {
         case (.tiny, true): "ggml-tiny.en"

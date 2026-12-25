@@ -5,23 +5,18 @@ import CryptoKit
 import Network
 
 /// Manages Whisper model downloads, storage, and lifecycle.
-/// Handles bundled model copy on first launch, model downloads from Hugging Face,
-/// and model deletion.
+/// Installs the bundled model and downloads others from Hugging Face.
 /// Adapted from VoiceInk/Whisper/WhisperState+LocalModelManager.swift
 @MainActor
 final class ModelManager: ObservableObject {
     private static let stalePartialFileAge: TimeInterval = 24 * 60 * 60
     
-    // MARK: - Singleton
-    
     static let shared = ModelManager()
     
     // MARK: - Published State
     
-    /// Models that have been downloaded and are available for use
     @Published private(set) var downloadedModels: [DownloadedModel] = []
     
-    /// Currently selected model name
     @Published var selectedModelName: String {
         didSet {
             UserDefaults.standard.set(selectedModelName, forKey: "selectedLocalModel")
@@ -37,7 +32,6 @@ final class ModelManager: ObservableObject {
     /// The model the user last asked to download and use. Any later choice clears it.
     @Published private(set) var requestedModelName: String?
 
-    /// Whether user has manually overridden automatic model selection
     @Published var isManualModelOverride: Bool {
         didSet {
             UserDefaults.standard.set(isManualModelOverride, forKey: "isManualModelOverride")
@@ -48,10 +42,9 @@ final class ModelManager: ObservableObject {
     
     private let logger = Logger.app(category: "ModelManager")
     
-    /// Directory where models are stored
     let modelsDirectory: URL
     
-    /// Active downloaders (for progress tracking and cancellation)
+    /// Downloads in progress, keyed by model name, so a second request is refused.
     private var activeDownloaders: [String: ModelDownloader] = [:]
 
     private let models: [WhisperModel]
@@ -81,14 +74,12 @@ final class ModelManager: ObservableObject {
         if let customDir = modelsDirectory {
             self.modelsDirectory = customDir
         } else {
-            // Set up models directory in Application Support
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             self.modelsDirectory = appSupport
                 .appendingPathComponent("com.opendictation", isDirectory: true)
                 .appendingPathComponent("Models", isDirectory: true)
         }
         
-        // Load selected model from UserDefaults
         selectedModelName = UserDefaults.standard.string(forKey: "selectedLocalModel")
             ?? bundledModel.name
         
@@ -97,7 +88,6 @@ final class ModelManager: ObservableObject {
             UserDefaults.standard.removeObject(forKey: "language")
         }
 
-        // Load manual override preference
         isManualModelOverride = UserDefaults.standard.bool(forKey: "isManualModelOverride")
         
         // Validate installed models away from the main actor. Until this finishes,
@@ -109,7 +99,6 @@ final class ModelManager: ObservableObject {
             modelScanner(directory, models)
         }
         
-        // Start network monitoring for Wi-Fi detection
         // Pattern from Firebase ReachabilityHelper: https://github.com/firebase/quickstart-ios
         networkMonitor.start(queue: DispatchQueue(label: "com.opendictation.networkmonitor"))
 
@@ -120,7 +109,6 @@ final class ModelManager: ObservableObject {
     
     /// Validates that the selected model file actually exists on disk.
     /// If not, falls back to the bundled model to ensure dictation always works.
-    /// Apple philosophy: default state should always be functional.
     /// On first launch nothing is installed yet, so this changes nothing until
     /// setupBundledModelIfNeeded() has copied the bundled model and calls it again.
     func validateSelectedModelExists() {
@@ -128,7 +116,6 @@ final class ModelManager: ObservableObject {
             return
         }
         
-        // Models exist but selected one is missing - fall back to bundled
         let bundledName = bundledModel.name
         if downloadedModels.contains(where: { $0.name == bundledName }) {
             logger.info("Selected model '\(self.selectedModelName)' not found, falling back to '\(bundledName)'")
@@ -136,7 +123,6 @@ final class ModelManager: ObservableObject {
             // Clear manual override since the model they selected is gone
             isManualModelOverride = false
         } else if let firstModel = downloadedModels.first {
-            // Bundled also missing - use any available model
             logger.info("Falling back to available model: \(firstModel.name)")
             selectedModelName = firstModel.name
             isManualModelOverride = false
@@ -150,8 +136,7 @@ final class ModelManager: ObservableObject {
     // MARK: - Network Monitoring
     
     /// Checks current network status synchronously using NWPathMonitor.currentPath.
-    /// Returns true if connected via Wi-Fi or Ethernet (not cellular/expensive).
-    /// This avoids race conditions with async callbacks at app launch.
+    /// Returns true on Wi-Fi or Ethernet. A phone hotspot counts as Wi-Fi here, but the automatic download refuses it.
     ///
     /// Safety: If the path status is not `.satisfied`, we conservatively return false.
     /// This handles edge cases like:
@@ -163,13 +148,11 @@ final class ModelManager: ObservableObject {
     private var isOnWiFi: Bool {
         let path = networkMonitor.currentPath
         
-        // Must be fully connected (not captive portal or disconnected)
         guard path.status == .satisfied else {
             logger.debug("[Network] Status not satisfied: \(String(describing: path.status))")
             return false
         }
         
-        // Must be on Wi-Fi or wired Ethernet (not cellular)
         let onWiFi = path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet)
         logger.debug("[Network] Wi-Fi/Ethernet: \(onWiFi)")
         return onWiFi
@@ -268,7 +251,6 @@ final class ModelManager: ObservableObject {
         logger.info("Found \(self.downloadedModels.count) downloaded models")
     }
     
-    /// Returns the currently selected model, if downloaded.
     var selectedModel: DownloadedModel? {
         downloadedModels.first { $0.name == selectedModelName }
     }
@@ -322,13 +304,11 @@ final class ModelManager: ObservableObject {
             preconditionFailure("Invalid download URL for \(model.name)")
         }
         
-        // Skip if already downloaded
         guard !isModelDownloaded(model.name) else {
             logger.info("Model \(model.name) already downloaded")
             return
         }
         
-        // Check if already downloading
         guard activeDownloaders[model.name] == nil else {
             throw ModelDownloadError.alreadyDownloading(model.name)
         }
@@ -339,16 +319,13 @@ final class ModelManager: ObservableObject {
         
         let destinationURL = modelsDirectory.appendingPathComponent(model.filename)
         
-        // Create downloader with delegate-based progress tracking
         let downloader = ModelDownloader(temporaryDirectory: modelsDirectory)
         activeDownloaders[model.name] = downloader
         
-        // Set up progress handler (throttled by ModelDownloader)
         downloader.progressHandler = { [weak self] progress in
             self?.downloadProgress[model.name] = progress
         }
         
-        // Start download and wait for completion
         defer {
             activeDownloaders.removeValue(forKey: model.name)
             downloadProgress.removeValue(forKey: model.name)
@@ -436,17 +413,14 @@ final class ModelManager: ObservableObject {
         recommendedModel.name
     }
     
-    /// Whether the currently selected model matches the system recommendation.
     var isUsingRecommendedModel: Bool {
         selectedModelName == recommendedModelName
     }
     
-    /// Returns the currently selected model definition, if found.
     var currentModel: WhisperModel? {
         models.first { $0.name == selectedModelName }
     }
     
-    /// Checks if the current model supports the given language.
     func currentModelSupportsLanguage(_ languageCode: String) -> Bool {
         guard let model = currentModel else {
             logger.error("Selected model definition not found: \(self.selectedModelName)")
@@ -455,24 +429,15 @@ final class ModelManager: ObservableObject {
         return model.supportsLanguage(languageCode)
     }
     
-    /// Checks if a specific model is downloaded by name.
     /// Reference: https://github.com/argmaxinc/WhisperKit/blob/main/Examples/WhisperAX/WhisperAX/Views/ContentView.swift#L984
     func isModelDownloaded(_ modelName: String) -> Bool {
         downloadedModels.contains { $0.name == modelName }
     }
     
     /// Checks if an upgrade is needed and starts silent download if on Wi-Fi.
-    /// Called from AppDelegate on launch.
-    ///
-    /// Flow:
-    /// 1. Skip if user has manual override
-    /// 2. Detect system capabilities
-    /// 3. Compare recommended model to current
-    /// 4. If different and not downloaded and on Wi-Fi → start silent download
     func checkAndUpgradeIfNeeded() async {
         await finishInitialModelScan()
 
-        // Skip if user has explicitly chosen a model
         guard !isManualModelOverride else {
             logger.debug("[AutoSelect] Skipping: manual override active")
             return
@@ -483,16 +448,13 @@ final class ModelManager: ObservableObject {
         logger.debug("[AutoSelect] System: RAM=\(self.capabilities.ramGB)GB, Chip generation=\(String(describing: self.capabilities.chipGeneration))")
         logger.debug("[AutoSelect] Current=\(self.selectedModelName), Recommended=\(recommended.name)")
         
-        // Check if recommended model is downloaded
         let recommendedIsDownloaded = isModelDownloaded(recommended.name)
         
-        // If already using recommended AND it's downloaded, we're good
         if selectedModelName == recommended.name && recommendedIsDownloaded {
             logger.debug("[AutoSelect] Already using recommended model")
             return
         }
         
-        // If recommended is downloaded but not selected, just switch to it
         if recommendedIsDownloaded {
             applyRecommendedModel()
             return
@@ -504,7 +466,6 @@ final class ModelManager: ObservableObject {
             return
         }
         
-        // Start silent download
         logger.info("[AutoSelect] Starting background download: \(recommended.name) (\(recommended.size))")
         await downloadModelSilently(recommended)
     }
@@ -522,8 +483,6 @@ final class ModelManager: ObservableObject {
         selectAfterDownload()
     }
     
-    /// Switches to the recommended model.
-    /// Called after successful auto-upgrade download.
     func applyRecommendedModel() {
         let recommended = recommendedModelName
         guard isModelDownloaded(recommended) else {
@@ -535,8 +494,6 @@ final class ModelManager: ObservableObject {
         logger.info("[AutoSelect] Now using: \(recommended)")
     }
     
-    /// Resets to automatic model selection.
-    /// Clears manual override and triggers upgrade check.
     func resetToAutomatic() async {
         requestedModelName = nil
         isManualModelOverride = false
@@ -546,20 +503,11 @@ final class ModelManager: ObservableObject {
     // MARK: - Language-Aware Model Selection
     
     /// Handles a language change by ensuring an appropriate model is available.
-    /// Apple philosophy: Works immediately, optimizes in background.
-    ///
-    /// Flow:
-    /// 1. If current model supports language → no action needed
-    /// 2. If not, and user has manual override → just warn (they're advanced users)
-    /// 3. If not, and auto mode:
-    ///    a. Immediately fall back to bundled multilingual model (instant, always works)
-    ///    b. Download optimal model for this language in background (if on WiFi)
     ///
     /// - Parameter languageCode: The new language code (e.g., "en", "es", "auto")
     func handleLanguageChange(to languageCode: String) async {
         await finishInitialModelScan()
 
-        // Check if current model supports this language
         guard let currentModel = currentModel else {
             logger.debug("[LanguageChange] No current model, skipping")
             return
@@ -578,10 +526,8 @@ final class ModelManager: ObservableObject {
             return
         }
         
-        // Current model doesn't support this language
         logger.info("[LanguageChange] Current model '\(currentModel.name)' doesn't support '\(languageCode)'")
         
-        // If manual override, just return (UI will show warning)
         if isManualModelOverride {
             logger.info("[LanguageChange] Manual override active - user will see warning")
             return
