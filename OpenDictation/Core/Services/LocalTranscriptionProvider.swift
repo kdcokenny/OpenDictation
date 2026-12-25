@@ -5,7 +5,7 @@ import os.log
 /// Performs offline transcription using the selected Whisper model.
 /// Uses actor isolation to meet whisper.cpp constraint: don't access from more than one thread at a time.
 /// Adapted from VoiceInk/Services/LocalTranscriptionService.swift
-actor LocalTranscriptionProvider: TranscriptionProvider {
+actor LocalTranscriptionProvider {
     
     // MARK: - Singleton
     
@@ -23,7 +23,7 @@ actor LocalTranscriptionProvider: TranscriptionProvider {
     
     private init() {}
     
-    // MARK: - TranscriptionProvider
+    // MARK: - Transcription
     
     /// Transcribes the audio file at the given URL using the local Whisper model.
     func transcribe(audioURL: URL, context: ContextProfile) async throws -> String {

@@ -138,7 +138,6 @@ actor TranscriptionCoordinator {
 
     /// Warms installed models only. Downloads require an explicit Settings action.
     func prewarmSelectedLocalModel() async {
-        guard !AppEnvironment.isRunningTests else { return }
         guard !isTranscribing, prewarmTask == nil else {
             needsPrewarm = true
             return
