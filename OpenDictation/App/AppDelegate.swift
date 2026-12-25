@@ -27,12 +27,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem?
     /// Menu line with the reason the latest dictation failed. Hidden otherwise.
     private let lastErrorItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private var permissionsManager: PermissionsManager?
+    private let permissionsManager = PermissionsManager()
     private var notchPanel: NotchOverlayPanel?
-    private var textInsertionService: TextInsertionService?
+    private let textInsertionService = TextInsertionService()
     private var dictationHistoryService: DictationHistoryService?
     private var audioFeedbackService: AudioFeedbackService?
-    private var recordingService: RecordingService?
+    private let recordingService = RecordingService.shared
     private let stateMachine = DictationStateMachine()
     private var settingsWindow: NSWindow?
     private var recentWindow: NSWindow?
@@ -68,8 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // MARK: - Accessibility Permission Check
         // Begin the accessibility check before setup. The escape monitor subscribes
         // to permission changes and starts as soon as the event tap can be created.
-        permissionsManager = PermissionsManager()
-        permissionsManager?.checkAccessibilityOnLaunch()
+        permissionsManager.checkAccessibilityOnLaunch()
         
         // MARK: - App Setup
         setupStatusItem()
@@ -111,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         
         // Restore volume if still ducked (safety net)
         audioFeedbackService?.restoreVolume()
-        textInsertionService?.restoreClipboard()
+        textInsertionService.restoreClipboard()
         dictationHistoryService?.cleanupRetainedAudio()
         notchPanel?.destroy()
         notchPanel = nil
@@ -199,29 +198,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     
     private func setupServices() {
-        // PermissionsManager already initialized in applicationDidFinishLaunching
-        // to check accessibility on launch
-        if permissionsManager == nil {
-            permissionsManager = PermissionsManager()
-        }
-        
-        textInsertionService = TextInsertionService()
         dictationHistoryService = DictationHistoryService.shared
         audioFeedbackService = AudioFeedbackService()
-        recordingService = RecordingService.shared
         
         // Start listening for permission changes (via DistributedNotificationCenter)
-        permissionsManager?.startObserving()
-        
-        // Log permission status on launch (no prompts - just checks)
-        if let pm = permissionsManager {
-            logger.debug("Accessibility granted: \(pm.isAccessibilityGranted)")
-            logger.debug("Microphone granted: \(pm.isMicrophoneGranted)")
-            
-            // NOTE: Permissions are now requested lazily:
-            // - Accessibility: prompted once per version when hotkey is first pressed
-            // - Microphone: prompted when user first tries to record
-        }
+        permissionsManager.startObserving()
     }
     
     /// Sets up the singleton escape key monitor.
@@ -247,12 +228,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             )
         }
         
-        permissionsManager?.accessibilityDidUpdate
+        permissionsManager.accessibilityDidUpdate
             .receive(on: DispatchQueue.main)
             .sink { [weak self, weak monitor] in
                 guard let self, let monitor else { return }
 
-                if self.permissionsManager?.isAccessibilityGranted == true {
+                if self.permissionsManager.isAccessibilityGranted {
                     monitor.start()
                 } else {
                     monitor.stop()
@@ -260,7 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             .store(in: &cancellables)
 
-        if permissionsManager?.isAccessibilityGranted == true {
+        if permissionsManager.isAccessibilityGranted {
             monitor.start()
         }
     }
@@ -290,11 +271,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     
     private func setupStateMachine() {
-        // Wire up panel callbacks (only if notch panel exists)
-        wireNotchPanelCallbacks()
-        
         // Wire up audio level for real-time waveform visualization
-        recordingService?.$audioLevel
+        recordingService.$audioLevel
             .receive(on: DispatchQueue.main)
             .sink { [weak self] level in
                 self?.notchPanel?.setAudioLevel(level)
@@ -370,12 +348,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         
         stateMachine.onInsertText = { [weak self] text in
-            guard let self = self,
-                  let service = self.textInsertionService else {
-                return .failed("Text delivery unavailable.")
-            }
+            guard let self else { return .failed("Text delivery unavailable.") }
 
-            let result = service.insertText(text)
+            let result = self.textInsertionService.insertText(text)
             if let entryID = self.activeHistoryEntryID {
                 self.dictationHistoryService?.markDelivery(id: entryID, result: result)
             }
@@ -424,7 +399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Stop recording and get audio URL
             let audioURL: URL
             do {
-                guard let recordedURL = try self.recordingService?.stopRecording() else {
+                guard let recordedURL = try self.recordingService.stopRecording() else {
                     self.logger.warning("No recording available")
                     self.stateMachine.send(.transcriptionFailed(sessionID: sessionID, error: "No recording available"))
                     return
@@ -436,7 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             
             let context = self.stateMachine.currentContext
-            let historyEntryID = self.dictationHistoryService?.createEntry(
+            let historyEntryID = DictationHistoryService.shared.createEntry(
                 audioURL: audioURL,
                 context: context
             )
@@ -466,14 +441,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     await MainActor.run {
                         guard let self, self.stateMachine.activeSessionID == sessionID else { return }
 
-                        if let historyEntryID {
-                            self.dictationHistoryService?.markTranscriptionSucceeded(
-                                id: historyEntryID,
-                                text: text
-                            )
-                            self.currentHistoryEntryID = nil
-                            self.activeHistoryEntryID = historyEntryID
-                        }
+                        self.dictationHistoryService?.markTranscriptionSucceeded(
+                            id: historyEntryID,
+                            text: text
+                        )
+                        self.currentHistoryEntryID = nil
+                        self.activeHistoryEntryID = historyEntryID
                         self.stateMachine.send(.transcriptionCompleted(sessionID: sessionID, text: text))
                         self.activeHistoryEntryID = nil
                     }
@@ -485,13 +458,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     await MainActor.run {
                         guard let self, self.stateMachine.activeSessionID == sessionID else { return }
 
-                        if let historyEntryID {
-                            self.dictationHistoryService?.markTranscriptionFailed(
-                                id: historyEntryID,
-                                message: error.localizedDescription
-                            )
-                            self.currentHistoryEntryID = nil
-                        }
+                        self.dictationHistoryService?.markTranscriptionFailed(
+                            id: historyEntryID,
+                            message: error.localizedDescription
+                        )
+                        self.currentHistoryEntryID = nil
                         self.stateMachine.send(.transcriptionFailed(
                             sessionID: sessionID,
                             error: error.localizedDescription
@@ -501,7 +472,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
-        recordingService?.onRecordingError = { [weak self] error in
+        recordingService.onRecordingError = { [weak self] error in
             guard let self,
                   let sessionID = self.stateMachine.activeSessionID,
                   self.recordingSessionID == sessionID else { return }
@@ -661,7 +632,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if let sessionID = stateMachine.activeSessionID {
                 cancelSessionWork(sessionID: sessionID)
             }
-            textInsertionService?.restoreClipboard()
+            textInsertionService.restoreClipboard()
             audioFeedbackService?.restoreVolume()
             audioFeedbackService?.playErrorSound()
             stateMachine.send(.forceReset)
@@ -685,14 +656,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard stateMachine.activeSessionID == sessionID,
               stateMachine.state == .recording,
               !stateMachine.isStopRequested else { return }
-
-        guard let permissionsManager else {
-            stateMachine.send(.transcriptionFailed(
-                sessionID: sessionID,
-                error: "Permission service unavailable."
-            ))
-            return
-        }
 
         if permissionsManager.isMicrophoneGranted {
             startRecordingInternal(sessionID: sessionID)
@@ -730,14 +693,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
               stateMachine.state == .recording,
               !stateMachine.isStopRequested else { return }
 
-        guard let recordingService else {
-            stateMachine.send(.transcriptionFailed(
-                sessionID: sessionID,
-                error: "Recording service unavailable."
-            ))
-            return
-        }
-
         do {
             try recordingService.startRecording()
             recordingSessionID = sessionID
@@ -760,31 +715,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard recordingSessionID == sessionID else { return }
 
         recordingSessionID = nil
-        if let audioURL = try? recordingService?.stopRecording() {
-            recordingService?.deleteRecording(at: audioURL)
+        if let audioURL = try? recordingService.stopRecording() {
+            recordingService.deleteRecording(at: audioURL)
         }
     }
 
     private func finishTranscriptionWork(sessionID: UUID, audioURL: URL) {
-        recordingService?.deleteRecording(at: audioURL)
+        recordingService.deleteRecording(at: audioURL)
         transcriptionAudioURLs[sessionID] = nil
         transcriptionTasks[sessionID] = nil
     }
 
     private func cleanupAllSessionWork() {
-        recordingService?.onRecordingError = nil
+        recordingService.onRecordingError = nil
         KeyboardShortcuts.removeHandler(for: .toggleDictation)
 
         for task in transcriptionTasks.values {
             task.cancel()
         }
 
-        if let audioURL = try? recordingService?.stopRecording() {
-            recordingService?.deleteRecording(at: audioURL)
+        if let audioURL = try? recordingService.stopRecording() {
+            recordingService.deleteRecording(at: audioURL)
         }
 
         for audioURL in transcriptionAudioURLs.values {
-            recordingService?.deleteRecording(at: audioURL)
+            recordingService.deleteRecording(at: audioURL)
         }
 
         recordingSessionID = nil
@@ -895,9 +850,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
-        let history = dictationHistoryService ?? DictationHistoryService.shared
-        dictationHistoryService = history
-        let recentView = RecentDictationsView(history: history)
+        let recentView = RecentDictationsView(history: DictationHistoryService.shared)
         let hostingController = NSHostingController(rootView: recentView)
 
         let window = NSWindow(contentViewController: hostingController)
