@@ -65,11 +65,11 @@ private struct RecentDictationRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: entry.context.category.sfSymbol)
+                Image(systemName: entry.context.sfSymbol)
                     .foregroundColor(.secondary)
                     .frame(width: 18)
 
-                Text(entry.context.category.displayName)
+                Text(entry.context.displayName)
                     .font(.subheadline)
                     .fontWeight(.medium)
 

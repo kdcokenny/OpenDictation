@@ -106,9 +106,9 @@ struct NotchDictationView: View {
 
     // MARK: - Left Content (Context-Aware Icon)
     
-    /// Icon indicating dictation context - uses ContextCategory SF symbols.
+    /// Icon indicating dictation context.
     private var leftContent: some View {
-        Image(systemName: viewModel.currentContext.category.sfSymbol)
+        Image(systemName: viewModel.currentContext.sfSymbol)
             .font(.system(size: iconSize, weight: .regular))
             .foregroundStyle(.white)
     }

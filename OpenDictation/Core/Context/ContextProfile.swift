@@ -1,18 +1,21 @@
-import Foundation
-
 /// Represents the transcription context - once parsed, this is the trusted state.
 /// Follows Law #2: Make Illegal States Unrepresentable
 enum ContextProfile: Equatable {
   case code   // IDE, terminal, code editor
   case prose  // Standard apps (Mail, Slack, Notes, etc.)
 
-  /// The visual category for icon display in the notch UI.
-  var category: ContextCategory {
+  /// SF Symbol shown in the notch and in Recent.
+  var sfSymbol: String {
     switch self {
-    case .code:
-      return .code
-    case .prose:
-      return .general  // Default to general (mic icon) for prose
+    case .code: return "terminal.fill"
+    case .prose: return "microphone.fill"
+    }
+  }
+
+  var displayName: String {
+    switch self {
+    case .code: return "Code"
+    case .prose: return "General"
     }
   }
 
