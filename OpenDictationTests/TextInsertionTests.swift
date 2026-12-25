@@ -154,6 +154,25 @@ final class TextInsertionTests: XCTestCase {
         XCTAssertEqual(pasteboard.string(forType: .string), "User Copied")
     }
 
+    func testOverdueRestoreDoesNotUndoANewerPaste() async throws {
+        pasteboard.clearContents()
+        pasteboard.setString("Original Content", forType: .string)
+        let service = TextInsertionService(
+            isAccessibilityGranted: { true },
+            pasteSimulator: { true },
+            clipboardRestoreDelay: .milliseconds(300)
+        )
+
+        XCTAssertEqual(service.insertText("First"), .inserted)
+        try await Task.sleep(for: .milliseconds(20))
+        // The first delay ends while the main thread is busy, so its restore is still waiting to run.
+        usleep(400_000)
+        XCTAssertEqual(service.insertText("Second"), .inserted)
+        try await Task.sleep(for: .milliseconds(20))
+
+        XCTAssertEqual(pasteboard.string(forType: .string), "Second")
+    }
+
     private func waitForPasteboardString(
         _ expected: String,
         timeout: TimeInterval
