@@ -33,6 +33,7 @@ struct SettingsView: View {
     /// API key stored in Keychain (not @AppStorage for security)
     @State private var apiKey: String = ""
     @State private var isApiKeyVisible: Bool = false
+    @State private var apiKeyError: String?
     
     /// Cloud settings
     @AppStorage("baseURL") private var baseURL: String = "https://api.openai.com/v1"
@@ -276,7 +277,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            Text("\(cloudModel) · audio is sent to your configured service")
+            Text("\(CloudTranscriptionConfiguration.resolvedModelName(cloudModel)) · audio is sent to your configured service")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 4) {
@@ -299,9 +300,12 @@ struct SettingsView: View {
                     .help(isApiKeyVisible ? "Hide API Key" : "Show API Key")
                 }
                 
-                Text("From your transcription service")
+                Text("Use the key for \(cloudServiceHost ?? "your transcription service")")
                     .font(.caption)
                     .foregroundColor(.secondary)
+                if let apiKeyError {
+                    Text(apiKeyError).font(.caption).foregroundStyle(.red)
+                }
             }
         }
         
@@ -350,15 +354,29 @@ struct SettingsView: View {
     
     // MARK: - Helpers
     
+    /// The host that receives the audio and the API key, or nil while the address is invalid
+    private var cloudServiceHost: String? {
+        let configuration = CloudTranscriptionConfiguration(
+            baseURL: baseURL, model: cloudModel, language: language, temperature: cloudTemperature
+        )
+        return try? configuration.endpoint().host
+    }
+
+    /// Leaves the field alone when the stored key can't be read. Clearing it would delete that key.
     private func loadApiKey() {
-        apiKey = KeychainService.shared.load(KeychainService.Key.apiKey) ?? ""
+        do {
+            apiKey = try KeychainService.shared.load(KeychainService.Key.apiKey) ?? ""
+            apiKeyError = nil
+        } catch {
+            apiKeyError = error.localizedDescription
+        }
     }
     
     private func saveApiKey(_ value: String) {
         if value.isEmpty {
             KeychainService.shared.delete(KeychainService.Key.apiKey)
-        } else {
-            KeychainService.shared.save(value, for: KeychainService.Key.apiKey)
+        } else if KeychainService.shared.save(value, for: KeychainService.Key.apiKey) {
+            apiKeyError = nil
         }
     }
 }

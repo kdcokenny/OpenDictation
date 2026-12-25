@@ -17,6 +17,11 @@ struct CloudTranscriptionConfiguration: Sendable {
     }
 
     var modelName: String {
+        Self.resolvedModelName(model)
+    }
+
+    /// The model name that is sent. A blank name falls back to OpenAI's default for every service.
+    static func resolvedModelName(_ model: String) -> String {
         let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? "whisper-1" : name
     }
@@ -38,8 +43,11 @@ struct CloudTranscriptionConfiguration: Sendable {
     func endpoint() throws -> URL {
         let address = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolved = address.isEmpty ? "https://api.openai.com/v1" : address
-        guard var components = URLComponents(string: resolved),
-              let scheme = components.scheme, ["https", "http"].contains(scheme),
+        guard var components = URLComponents(string: resolved) else {
+            throw TranscriptionError.invalidURL
+        }
+        components.scheme = components.scheme?.lowercased()
+        guard let scheme = components.scheme, ["https", "http"].contains(scheme),
               let host = components.host, !host.isEmpty,
               components.user == nil, components.password == nil,
               components.fragment == nil else {

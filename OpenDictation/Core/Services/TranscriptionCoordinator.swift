@@ -205,7 +205,7 @@ actor TranscriptionCoordinator {
                 return await manager.selectedModel == nil ? "Download and choose a Whisper model in Settings." : nil
             case .cloud:
                 _ = try CloudTranscriptionConfiguration.load().endpoint()
-                guard let key = KeychainService.shared.load(KeychainService.Key.apiKey),
+                guard let key = try KeychainService.shared.load(KeychainService.Key.apiKey),
                       !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     return "Add your API key in Settings."
                 }
