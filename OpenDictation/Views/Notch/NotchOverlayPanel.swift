@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import CoreGraphics
 import os.log
 
 /// A notch-based overlay panel that displays the dictation UI.
@@ -30,7 +29,6 @@ final class NotchOverlayPanel {
     
     private let logger = Logger.app(category: "NotchOverlayPanel")
     private var window: NotchWindow?
-    private var hostingView: NSHostingView<NotchDictationView>?
     private let viewModel = NotchViewModel()
     private let screen: NSScreen
     /// The screen's position and notch when this panel was built. `NSScreen` itself is live.
@@ -42,11 +40,6 @@ final class NotchOverlayPanel {
     
     /// Flag to prevent multiple dismiss calls.
     private var isDismissing = false
-    
-    /// Whether the panel window is currently visible.
-    var isVisible: Bool {
-        return window?.isVisible == true
-    }
     
     /// Whether the panel can be shown as is.
     /// Used for defensive recovery when the window may have become stale.
@@ -235,7 +228,6 @@ final class NotchOverlayPanel {
         window?.orderOut(nil)
         window?.close()
         window = nil
-        hostingView = nil
         
         isDismissing = false
     }
@@ -256,6 +248,5 @@ final class NotchOverlayPanel {
         notchWindow.contentView = hosting
         
         self.window = notchWindow
-        self.hostingView = hosting
     }
 }

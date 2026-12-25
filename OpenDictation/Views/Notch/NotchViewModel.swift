@@ -53,16 +53,6 @@ final class NotchViewModel: ObservableObject {
     
     // MARK: - Computed Properties
     
-    /// Whether the recording indicator should pulse.
-    var isRecording: Bool {
-        visualState == .recording
-    }
-    
-    /// Whether the processing indicator should breathe.
-    var isProcessing: Bool {
-        visualState == .processing
-    }
-    
     /// Total width of the notch shape (hardware notch + ears + expansions if expanded).
     var notchShapeWidth: CGFloat {
         let earWidth = Self.collapsedCornerRadius.top * 2  // Space for both ear curves

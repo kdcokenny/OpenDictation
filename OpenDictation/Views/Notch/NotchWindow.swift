@@ -8,7 +8,6 @@ import AppKit
 /// - Borderless with full-size content for custom drawing
 /// - Works on all Spaces, doesn't appear in window cycling
 /// - Does not steal focus from active application
-/// - `becomesKeyOnlyIfNeeded = true` prevents system window demotion
 final class NotchWindow: NSPanel {
     
     // MARK: - Constants
@@ -55,11 +54,6 @@ final class NotchWindow: NSPanel {
     private func configureWindow() {
         // Floating panel behavior (Apple system UI pattern)
         isFloatingPanel = true
-        
-        // Prevent system from demoting window priority after system events.
-        // Combined with canBecomeKey = false, this maintains passive behavior
-        // while ensuring reliable visibility. Pattern from KeyboardCowboy.
-        becomesKeyOnlyIfNeeded = true
         
         // Window level - .screenSaver (1000) for guaranteed visibility over fullscreen apps.
         // This is the Apple-blessed pattern used by DynamicNotchKit, KeyboardCowboy,

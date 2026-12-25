@@ -28,22 +28,6 @@ extension NSScreen {
         notchSize != .zero
     }
 
-    /// The frame of the notch area in screen coordinates.
-    /// Returns `.zero` if there is no notch.
-    var notchFrame: CGRect {
-        guard hasNotch else { return .zero }
-
-        let leftPadding = auxiliaryTopLeftArea?.width ?? 0
-        let notchY = frame.maxY - safeAreaInsets.top
-
-        return CGRect(
-            x: frame.minX + leftPadding,
-            y: notchY,
-            width: notchSize.width,
-            height: notchSize.height
-        )
-    }
-
     /// Whether this is the built-in display.
     /// Source: Lakr233/NotchDrop
     var isBuiltin: Bool {
