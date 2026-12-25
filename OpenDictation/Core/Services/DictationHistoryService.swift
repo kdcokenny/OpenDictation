@@ -103,7 +103,7 @@ final class DictationHistoryService: ObservableObject {
         pruneTask?.cancel()
     }
 
-    /// Creates a history entry and claims the recorder temp file for retry.
+    /// Creates a history entry with its own copy of the audio. The caller still deletes the original.
     func createEntry(audioURL: URL, context: ContextProfile) -> UUID {
         pruneExpiredEntries()
 

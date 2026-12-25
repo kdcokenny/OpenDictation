@@ -1,5 +1,3 @@
-/// Represents the transcription context - once parsed, this is the trusted state.
-/// Follows Law #2: Make Illegal States Unrepresentable
 enum ContextProfile: Equatable {
   case code   // IDE, terminal, code editor
   case prose  // Standard apps (Mail, Slack, Notes, etc.)

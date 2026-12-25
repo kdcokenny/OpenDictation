@@ -1,7 +1,6 @@
 import Foundation
 import os.log
 
-/// Errors that can occur during transcription.
 enum TranscriptionError: Error, LocalizedError {
     case apiKeyMissing
     case invalidURL
@@ -51,8 +50,6 @@ final class CloudTranscriptionProvider: TranscriptionProvider, Sendable {
     typealias UploadHandler = @Sendable (URLRequest, Data) async throws -> (Data, URLResponse)
     typealias APIKeyProvider = @Sendable () throws -> String?
     
-    // MARK: - Singleton
-    
     static let shared: CloudTranscriptionProvider = {
         let session = makeSession()
         return CloudTranscriptionProvider(
@@ -61,8 +58,6 @@ final class CloudTranscriptionProvider: TranscriptionProvider, Sendable {
             uploadHandler: { request, body in try await session.upload(for: request, from: body) }
         )
     }()
-    
-    // MARK: - Logger
     
     private let logger = Logger.app(category: "CloudTranscriptionProvider")
 
@@ -108,7 +103,6 @@ final class CloudTranscriptionProvider: TranscriptionProvider, Sendable {
             throw TranscriptionError.invalidConfiguration("Temperature must be between 0 and 1.")
         }
 
-        // Get API key from the configured credential source.
         let apiKey = try apiKeyProvider()?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard let apiKey,
@@ -131,7 +125,6 @@ final class CloudTranscriptionProvider: TranscriptionProvider, Sendable {
         
         logger.info("Starting transcription for file: \(audioURL.lastPathComponent) (\(audioData.count) bytes)")
         
-        // Create multipart form data
         let boundary = "Boundary-\(UUID().uuidString)"
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -144,7 +137,6 @@ final class CloudTranscriptionProvider: TranscriptionProvider, Sendable {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
         
-        // Build multipart body
         let body = try buildMultipartBody(
             boundary: boundary,
             audioData: audioData,
@@ -153,7 +145,6 @@ final class CloudTranscriptionProvider: TranscriptionProvider, Sendable {
             configuration: configuration
         )
         
-        // Make the request using upload API (better for large files)
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await uploadWithRetry(request: request, body: body)
@@ -164,20 +155,17 @@ final class CloudTranscriptionProvider: TranscriptionProvider, Sendable {
             throw mapNetworkError(error)
         }
         
-        // Check HTTP status
         guard let httpResponse = response as? HTTPURLResponse else {
             logger.error("Invalid HTTP response")
             throw TranscriptionError.invalidResponse
         }
         
-        // Check for success status codes (200-299)
         guard (200...299).contains(httpResponse.statusCode) else {
             let errorMessage = parseErrorMessage(from: data) ?? "Unknown error"
             logger.error("API request failed with status \(httpResponse.statusCode): \(errorMessage)")
             throw TranscriptionError.apiRequestFailed(statusCode: httpResponse.statusCode, message: errorMessage)
         }
         
-        // Parse response
         let whisperResponse: WhisperResponse
         do {
             whisperResponse = try JSONDecoder().decode(WhisperResponse.self, from: data)
@@ -188,7 +176,6 @@ final class CloudTranscriptionProvider: TranscriptionProvider, Sendable {
         
         logger.info("Cloud transcription completed")
         
-        // Clean and return text
         return whisperResponse.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -239,14 +226,11 @@ final class CloudTranscriptionProvider: TranscriptionProvider, Sendable {
 
     // MARK: - Error Parsing
     
-    /// Attempts to parse an error message from the API response body.
     private func parseErrorMessage(from data: Data) -> String? {
-        // Try OpenAI error format
         if let errorResponse = try? JSONDecoder().decode(APIErrorResponse.self, from: data) {
             return errorResponse.error.message
         }
         
-        // Try plain text
         if let text = String(data: data, encoding: .utf8), !text.isEmpty {
             return text.prefix(200).description
         }
@@ -270,7 +254,6 @@ final class CloudTranscriptionProvider: TranscriptionProvider, Sendable {
             appendString("\(value)\(crlf)")
         }
         
-        // File field
         appendString("--\(boundary)\(crlf)")
         appendString("Content-Disposition: form-data; name=\"file\"; filename=\"\(audioFileName)\"\(crlf)")
         appendString("Content-Type: audio/wav\(crlf)\(crlf)")
@@ -293,17 +276,14 @@ final class CloudTranscriptionProvider: TranscriptionProvider, Sendable {
 
         appendField("prompt", try context.whisperPrompt)
         
-        // Closing boundary
         appendString("--\(boundary)--\(crlf)")
         
         return body
     }
-    
 }
 
 // MARK: - Response Models
 
-/// OpenAI Whisper API response.
 private struct WhisperResponse: Codable {
     let text: String
 }

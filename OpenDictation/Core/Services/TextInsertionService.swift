@@ -11,18 +11,6 @@ enum TextDeliveryResult: Equatable {
 }
 
 /// Service for inserting text into the focused application via Universal Paste.
-///
-/// Implements the "Always Paste" strategy with Apple-quality hardening:
-/// 1. Save current clipboard state (all types, not just string)
-/// 2. Set text to clipboard, then check changeCount and read the text back
-/// 3. Simulate Cmd+V via CGEvent with explicit key events
-/// 4. Restore previous clipboard state after a bounded delay
-///
-/// Hardening techniques from industry analysis:
-/// - `.combinedSessionState` for proper event coordination
-/// - Full pasteboard preservation (all types)
-/// - Event source suppression to prevent input interference
-/// - Explicit Command key events for maximum app compatibility
 @MainActor
 final class TextInsertionService {
     
@@ -56,9 +44,6 @@ final class TextInsertionService {
     // MARK: - Public API
     
     /// Inserts text using the universal paste method.
-    ///
-    /// - Parameter text: The text to insert.
-    /// - Returns: A delivery result describing whether text was pasted, copied, or failed.
     func insertText(_ text: String) -> TextDeliveryResult {
         // A new delivery must not replace restoration state from an earlier paste.
         restoreClipboard()
@@ -168,7 +153,6 @@ final class TextInsertionService {
         let cmdKeyCode = CGKeyCode(kVK_Command)
         let vKeyCode = Self.pasteKeyCode(in: TISCopyCurrentKeyboardLayoutInputSource().takeRetainedValue())
         
-        // Create all 4 events for explicit Command+V sequence
         guard let cmdDown = CGEvent(keyboardEventSource: source, virtualKey: cmdKeyCode, keyDown: true),
               let vDown = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true),
               let vUp = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false),
@@ -181,7 +165,6 @@ final class TextInsertionService {
         vDown.flags = .maskCommand
         vUp.flags = .maskCommand
         
-        // Post events in sequence: Cmd↓ → V↓ → V↑ → Cmd↑
         cmdDown.post(tap: .cghidEventTap)
         vDown.post(tap: .cghidEventTap)
         vUp.post(tap: .cghidEventTap)
@@ -222,8 +205,6 @@ final class TextInsertionService {
             return qwertyKeyCode
         }
     }
-
-    // MARK: - Clipboard Verification
 
     private enum ClipboardWriteResult {
         case verified(changeCount: Int)

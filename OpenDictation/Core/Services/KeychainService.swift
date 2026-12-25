@@ -2,8 +2,6 @@ import Foundation
 import Security
 import os.log
 
-/// A simple service for securely storing and retrieving sensitive data in the macOS Keychain.
-/// Used primarily for API key storage.
 final class KeychainService: Sendable {
   
   static let shared = KeychainService()
@@ -13,16 +11,8 @@ final class KeychainService: Sendable {
   
   private init() {}
   
-  // MARK: - Public API
-  
-  /// Saves a string value to the Keychain.
-  /// - Parameters:
-  ///   - value: The string value to store
-  ///   - key: The key to associate with this value
-  /// - Returns: true if successful, false otherwise
   @discardableResult
   func save(_ value: String, for key: String) -> Bool {
-    // Delete any existing item first
     delete(key)
     
     let query: [String: Any] = [
@@ -42,9 +32,6 @@ final class KeychainService: Sendable {
     return status == errSecSuccess
   }
   
-  /// Retrieves a string value from the Keychain.
-  /// - Parameter key: The key to look up
-  /// - Returns: The stored string value, or nil if not found
   /// - Throws: `KeychainError` when an item may exist but can't be read, e.g. access was denied
   func load(_ key: String) throws -> String? {
     let query: [String: Any] = [
@@ -68,8 +55,6 @@ final class KeychainService: Sendable {
     return string
   }
   
-  /// Deletes a value from the Keychain.
-  /// - Parameter key: The key to delete
   func delete(_ key: String) {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
@@ -93,8 +78,6 @@ struct KeychainError: LocalizedError {
     return "Couldn't read the API key from the Keychain: \(reason)"
   }
 }
-
-// MARK: - Keychain Keys
 
 extension KeychainService {
   /// Well-known keys for Keychain storage
