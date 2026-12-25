@@ -53,6 +53,13 @@ jobs:
             exit 1
           fi
 
+          # A rerun replaces the DMG. Doing that to a version in the live feed would break its download.
+          if git show origin/main:appcast.xml |
+            grep -F "<sparkle:shortVersionString>$version</sparkle:shortVersionString>" > /dev/null; then
+            echo "$version is already in the update feed. Release a new version instead" >&2
+            exit 1
+          fi
+
           version_without_build=${version%%+*}
           if [[ "$version_without_build" == *-* ]]; then
             prerelease=true
@@ -215,7 +222,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          sign_update="$(find build/SourcePackages/artifacts -type f -name sign_update -perm -111 -print -quit)"
+          sign_update="$(find build/SourcePackages/artifacts -type f -path '*/bin/sign_update' -perm -111 -print -quit)"
           if [[ -z "$sign_update" ]]; then
             echo "Sparkle sign_update was not found in the resolved package artifacts" >&2
             exit 1
@@ -246,7 +253,27 @@ jobs:
 
             The DMG has a valid Sparkle EdDSA signature. Builds marked as ad hoc signed are not notarized and will not pass normal Gatekeeper distribution checks.
 
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.draft-release.outputs.id }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$RELEASE_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Draft release creation did not return a valid release ID" >&2
+            exit 1
+          fi
+
+          gh api \
+            --method PATCH \
+            "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+            -F draft=false \
+            --silent
+
+      # Every installed app reads this feed, so prereleases must stay out of it.
       - name: Commit appcast to current main
+        if: steps.release.outputs.prerelease == 'false'
         env:
           BUILD_NUMBER: ${{ github.run_number }}
           DMG_SIZE: ${{ steps.sparkle.outputs.size }}
@@ -270,6 +297,10 @@ jobs:
           publication_date="$(date -R)"
           download_url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/OpenDictation.dmg"
           max_attempts=3
+
+          # Never announce a download that is not public yet.
+          curl --fail --silent --show-error --location --head --output /dev/null \
+            --retry 5 --retry-all-errors "$download_url"
 
           for ((attempt = 1; attempt <= max_attempts; attempt++)); do
             git fetch --no-tags origin main
@@ -302,24 +333,6 @@ jobs:
             fi
             echo "Appcast push failed; refreshing main and retrying ($attempt/$max_attempts)"
           done
-
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ steps.draft-release.outputs.id }}
-        run: |
-          set -euo pipefail
-
-          if [[ ! "$RELEASE_ID" =~ ^[1-9][0-9]*$ ]]; then
-            echo "Draft release creation did not return a valid release ID" >&2
-            exit 1
-          fi
-
-          gh api \
-            --method PATCH \
-            "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
-            -F draft=false \
-            --silent
 
       - name: Remove signing keychain
         if: always() && steps.developer-id.outputs.enabled == 'true'
