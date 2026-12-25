@@ -24,7 +24,6 @@ APP_PATH := $(BUILD_DIR)/Build/Products/Release/OpenDictation.app
 TEST_RESULTS := $(BUILD_DIR)/TestResults.xcresult
 RELEASE_VERSION ?= 0.0.0-dev
 BUILD_NUMBER ?= 1000
-XCODEBUILD_FLAGS ?=
 DMG_PATH := $(DIST_DIR)/OpenDictation-local.dmg
 XCODEBUILD := xcodebuild -project '$(PROJECT)' -scheme '$(SCHEME)' -derivedDataPath '$(BUILD_DIR)'
 
@@ -72,7 +71,6 @@ setup: check whisper models generate
 build: setup
 	@$(XCODEBUILD) \
 		-configuration 'Debug (Dev)' \
-		$(XCODEBUILD_FLAGS) \
 		build
 
 test: setup
@@ -81,7 +79,6 @@ test: setup
 		-configuration Debug \
 		-destination 'platform=macOS' \
 		-resultBundlePath '$(TEST_RESULTS)' \
-		$(XCODEBUILD_FLAGS) \
 		test
 
 release: setup
@@ -92,7 +89,6 @@ release: setup
 		MARKETING_VERSION='$(RELEASE_VERSION)' \
 		CURRENT_PROJECT_VERSION='$(BUILD_NUMBER)' \
 		ARCHS=arm64 \
-		$(XCODEBUILD_FLAGS) \
 		clean build
 
 verify-release: release

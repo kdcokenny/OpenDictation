@@ -113,8 +113,7 @@ jobs:
         run: |
           make verify-release \
             RELEASE_VERSION='${{ steps.release.outputs.version }}' \
-            BUILD_NUMBER="$GITHUB_RUN_NUMBER" \
-            'XCODEBUILD_FLAGS=CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='
+            BUILD_NUMBER="$GITHUB_RUN_NUMBER"
 
       - name: Sign app with Developer ID
         if: steps.developer-id.outputs.enabled == 'true'
