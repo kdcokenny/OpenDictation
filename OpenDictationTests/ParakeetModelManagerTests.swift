@@ -1,3 +1,5 @@
+import CoreML
+import FluidAudio
 import XCTest
 @testable import OpenDictation
 
@@ -15,11 +17,7 @@ final class ParakeetModelManagerTests: XCTestCase {
         )
         let directory = tempDirectory!
         sut = ParakeetModelManager(cacheDirectory: { version in
-            let folderName = switch version {
-            case .v2: "parakeet-tdt-0.6b-v2-coreml"
-            case .v3: "parakeet-tdt-0.6b-v3-coreml"
-            }
-            return directory.appendingPathComponent(folderName)
+            directory.appendingPathComponent(version.rawValue)
         })
     }
 
@@ -28,24 +26,66 @@ final class ParakeetModelManagerTests: XCTestCase {
         sut = nil
     }
 
-    func testIncompleteCacheIsNotReady() {
+    func testMissingCacheIsNotReady() {
         XCTAssertFalse(sut.isDownloaded(.v2))
-        XCTAssertEqual(sut.readiness[.v2], .notDownloaded)
+        XCTAssertFalse(sut.isPreparing(.v2))
     }
 
-    func testPrewarmDuringPreparationKeepsDownloadingState() async {
+    func testLoadingInstalledModelsDuringPreparationKeepsPreparing() async {
         let (manager, preparation) = await startPreparation { _ in }
 
         do {
-            try await manager.prewarmIfInstalled(.v3)
+            _ = try await manager.modelsIfInstalled(.v3)
             XCTFail("Expected missing model error")
         } catch {
-            XCTAssertEqual(manager.readiness[.v3], .downloading)
+            XCTAssertTrue(manager.isPreparing(.v3))
         }
 
         manager.cancelPreparation(.v3)
         _ = await preparation.result
-        XCTAssertEqual(manager.readiness[.v3], .notDownloaded)
+        XCTAssertFalse(manager.isPreparing(.v3))
+        XCTAssertFalse(manager.isDownloaded(.v3))
+        XCTAssertNil(manager.downloadProgress[.v3])
+        XCTAssertNil(manager.lastError[.v3])
+    }
+
+    func testFinishedPreparationClearsProgressAndKeepsTheModels() async throws {
+        let directory = tempDirectory!
+        let models = try await placeholderModels()
+        let manager = ParakeetModelManager(
+            cacheDirectory: { _ in directory.appendingPathComponent("missing") },
+            downloadAndLoad: { _, _, reportProgress in
+                reportProgress(0.25)
+                return models
+            }
+        )
+
+        try await manager.prepare(.v3)
+
+        XCTAssertFalse(manager.isPreparing(.v3))
+        XCTAssertNil(manager.downloadProgress[.v3])
+        XCTAssertNil(manager.lastError[.v3])
+        _ = try await manager.modelsIfInstalled(.v3)
+    }
+
+    func testFailedPreparationReportsTheErrorAndAllowsARetry() async throws {
+        let directory = tempDirectory!
+        let manager = ParakeetModelManager(
+            cacheDirectory: { _ in directory.appendingPathComponent("missing") },
+            downloadAndLoad: { _, _, _ in throw URLError(.notConnectedToInternet) }
+        )
+
+        for _ in 1...2 {
+            do {
+                try await manager.prepare(.v3)
+                XCTFail("Expected the download error")
+            } catch {
+                XCTAssertEqual((error as? URLError)?.code, .notConnectedToInternet)
+            }
+            XCTAssertFalse(manager.isPreparing(.v3))
+            XCTAssertNil(manager.downloadProgress[.v3])
+            XCTAssertNotNil(manager.lastError[.v3])
+        }
     }
 
     func testProgressNeverMovesBackward() async throws {
@@ -66,6 +106,21 @@ final class ParakeetModelManagerTests: XCTestCase {
         XCTAssertEqual(restarted.downloadProgress[.v3], 1)
         restarted.cancelPreparation(.v3)
         _ = await secondPreparation.result
+    }
+
+    /// Wraps the smallest valid Core ML model: an identity function with one number in and out.
+    private func placeholderModels() async throws -> AsrModels {
+        let feature: [UInt8] = [0x0A, 0x01, 0x78, 0x1A, 0x02, 0x12, 0x00]
+        let specification = Data([0x08, 0x01, 0x12, 0x12, 0x0A, 0x07] + feature + [0x52, 0x07] + feature + [0xA2, 0x38, 0x00])
+        let source = tempDirectory.appendingPathComponent("identity.mlmodel")
+        try specification.write(to: source)
+        let compiled = try await MLModel.compileModel(at: source)
+        defer { try? FileManager.default.removeItem(at: compiled) }
+        let model = try MLModel(contentsOf: compiled)
+        return AsrModels(
+            encoder: nil, preprocessor: model, decoder: model, joint: model,
+            configuration: MLModelConfiguration(), vocabulary: [:], version: .v3
+        )
     }
 
     private func startPreparation(
@@ -95,7 +150,7 @@ final class ParakeetModelManagerTests: XCTestCase {
         XCTAssertEqual(manager.downloadProgress[.v3], progress)
     }
 
-    func testInstalledOnlyLoadRejectsIncompleteCacheWithoutDownloading() async {
+    func testInstalledOnlyLoadRejectsMissingCacheWithoutDownloading() async {
         do {
             _ = try await sut.modelsIfInstalled(.v3)
             XCTFail("Expected missing model error")
@@ -107,7 +162,7 @@ final class ParakeetModelManagerTests: XCTestCase {
             XCTFail("Expected ParakeetError, got \(error)")
         }
 
-        XCTAssertEqual(sut.readiness[.v3], .notDownloaded)
+        XCTAssertFalse(sut.isDownloaded(.v3))
         XCTAssertEqual(
             try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path),
             []

@@ -189,7 +189,7 @@ struct SettingsView: View {
                     Text(engine.displayName).tag(engine.rawValue)
                 }
             }
-            .disabled(parakeetModels.readiness.values.contains(.downloading))
+            .disabled(ParakeetModelVersion.allCases.contains(where: parakeetModels.isPreparing))
             if let version = localEngine.parakeetVersion {
                 parakeetSettings(version)
             } else {
@@ -203,7 +203,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func parakeetSettings(_ version: ParakeetModelVersion) -> some View {
-        if parakeetModels.readiness[version] == .downloading {
+        if parakeetModels.isPreparing(version) {
             ProgressView(value: parakeetModels.downloadProgress[version] ?? 0)
             Text("Downloading and preparing the model…")
                 .font(.caption)

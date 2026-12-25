@@ -194,7 +194,7 @@ actor TranscriptionCoordinator {
                     return "Choose an engine that supports your language in Settings."
                 }
                 if let version = engine.parakeetVersion {
-                    if await ParakeetModelManager.shared.readiness[version] == .downloading {
+                    if await ParakeetModelManager.shared.isPreparing(version) {
                         return "\(engine.displayName) is still being prepared."
                     }
                     return await ParakeetModelManager.shared.isDownloaded(version)

@@ -21,13 +21,6 @@ enum ParakeetModelVersion: String, CaseIterable, Hashable, Sendable {
     }
 }
 
-enum ParakeetModelReadiness: Equatable, Sendable {
-    case notDownloaded
-    case downloading
-    case ready
-    case failed(String)
-}
-
 enum ParakeetError: LocalizedError, Sendable {
     case modelNotDownloaded(ParakeetModelVersion)
     case modelOperationInProgress
@@ -61,11 +54,10 @@ final class ParakeetModelManager: ObservableObject {
     static let shared = ParakeetModelManager()
 
     @Published private(set) var downloadProgress: [ParakeetModelVersion: Double] = [:]
-    @Published private(set) var readiness: [ParakeetModelVersion: ParakeetModelReadiness] = [:]
     @Published private(set) var lastError: [ParakeetModelVersion: String] = [:]
 
     private var preparedModels: [ParakeetModelVersion: AsrModels] = [:]
-    private var preparations: [ParakeetModelVersion: Preparation] = [:]
+    @Published private var preparations: [ParakeetModelVersion: Preparation] = [:]
     private let cacheDirectory: (ParakeetModelVersion) -> URL
     private var modelOperationInProgress = false
     private let downloadAndLoad: DownloadAndLoad
@@ -84,7 +76,6 @@ final class ParakeetModelManager: ObservableObject {
     ) {
         self.cacheDirectory = cacheDirectory
         self.downloadAndLoad = downloadAndLoad
-        refreshReadiness()
     }
 
     func isDownloaded(_ version: ParakeetModelVersion) -> Bool {
@@ -92,12 +83,13 @@ final class ParakeetModelManager: ObservableObject {
         return AsrModels.modelsExist(at: cacheDirectory(version), version: fluidVersion)
     }
 
+    func isPreparing(_ version: ParakeetModelVersion) -> Bool {
+        preparations[version] != nil
+    }
+
     /// Downloads and loads a model after an explicit user action.
     func prepare(_ version: ParakeetModelVersion) async throws {
-        if preparedModels[version] != nil {
-            readiness[version] = .ready
-            return
-        }
+        guard preparedModels[version] == nil else { return }
 
         if let preparation = preparations[version] {
             try await waitForPreparation(preparation, version: version)
@@ -108,7 +100,6 @@ final class ParakeetModelManager: ObservableObject {
         }
 
         modelOperationInProgress = true
-        readiness[version] = .downloading
         downloadProgress[version] = 0
         lastError.removeValue(forKey: version)
 
@@ -150,8 +141,7 @@ final class ParakeetModelManager: ObservableObject {
 
             guard isCurrent(preparation, for: version) else { return }
             preparedModels[version] = models
-            downloadProgress[version] = 1
-            readiness[version] = .ready
+            downloadProgress.removeValue(forKey: version)
             preparations.removeValue(forKey: version)
             modelOperationInProgress = false
         } catch {
@@ -165,15 +155,9 @@ final class ParakeetModelManager: ObservableObject {
 
             preparations.removeValue(forKey: version)
             modelOperationInProgress = false
-            if wasCancelled {
-                downloadProgress.removeValue(forKey: version)
-                refreshReadiness(for: version)
-                throw CancellationError()
-            }
-            let message = error.localizedDescription
             downloadProgress.removeValue(forKey: version)
-            lastError[version] = message
-            readiness[version] = .failed(message)
+            if wasCancelled { throw CancellationError() }
+            lastError[version] = error.localizedDescription
             throw error
         }
     }
@@ -183,8 +167,7 @@ final class ParakeetModelManager: ObservableObject {
         for version: ParakeetModelVersion,
         preparationID: UUID
     ) {
-        guard preparations[version]?.id == preparationID,
-              readiness[version] == .downloading else { return }
+        guard preparations[version]?.id == preparationID else { return }
         // FluidAudio reports a new sequence for each model, and its download fills only the first half.
         downloadProgress[version] = max(downloadProgress[version] ?? 0, min(progress * 2, 1))
     }
@@ -196,31 +179,20 @@ final class ParakeetModelManager: ObservableObject {
         preparations[version]?.id == preparation.id
     }
 
-    /// Loads an installed model to remove first-transcription latency.
-    /// A missing or incomplete cache fails before FluidAudio is asked to load it.
-    func prewarmIfInstalled(_ version: ParakeetModelVersion) async throws {
-        _ = try await modelsIfInstalled(version)
-    }
-
     func releasePreparedModels(for version: ParakeetModelVersion) {
         preparedModels.removeValue(forKey: version)
-        guard preparations[version] == nil else { return }
-        refreshReadiness(for: version)
-    }
-
-    func refreshReadiness() {
-        for version in ParakeetModelVersion.allCases {
-            refreshReadiness(for: version)
+        if !isPreparing(version) && isDownloaded(version) {
+            lastError.removeValue(forKey: version)
         }
     }
 
+    /// A missing or incomplete cache fails before FluidAudio is asked to load it.
     func modelsIfInstalled(_ version: ParakeetModelVersion) async throws -> AsrModels {
         if let models = preparedModels[version] {
             return models
         }
 
         guard isDownloaded(version) else {
-            refreshReadiness(for: version)
             throw ParakeetError.modelNotDownloaded(version)
         }
         guard !modelOperationInProgress else {
@@ -239,31 +211,15 @@ final class ParakeetModelManager: ObservableObject {
                 version: fluidVersion
             )
             preparedModels[version] = models
-            readiness[version] = .ready
             lastError.removeValue(forKey: version)
             return models
         } catch {
             if Task.isCancelled {
-                refreshReadiness(for: version)
+                lastError.removeValue(forKey: version)
                 throw CancellationError()
             }
-            let message = error.localizedDescription
-            lastError[version] = message
-            readiness[version] = .failed(message)
+            lastError[version] = error.localizedDescription
             throw error
-        }
-    }
-
-    private func refreshReadiness(for version: ParakeetModelVersion) {
-        guard preparations[version] == nil else {
-            readiness[version] = .downloading
-            return
-        }
-        if preparedModels[version] != nil || isDownloaded(version) {
-            readiness[version] = .ready
-            lastError.removeValue(forKey: version)
-        } else {
-            readiness[version] = .notDownloaded
         }
     }
 }
