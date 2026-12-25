@@ -1,6 +1,5 @@
 import AppKit
 
-/// Extension to detect hardware notch on MacBook screens.
 /// Uses public APIs (safeAreaInsets, auxiliaryTopLeftArea/Right) per NotchDrop pattern.
 extension NSScreen {
 
@@ -12,36 +11,18 @@ extension NSScreen {
         guard safeAreaInsets.top > 0 else { return .zero }
 
         let notchHeight = safeAreaInsets.top + 0.25  // + 0.25 accounts for the rounded corners
-        let leftPadding = auxiliaryTopLeftArea?.width ?? 0
-        let rightPadding = auxiliaryTopRightArea?.width ?? 0
 
         // Extra guard from NotchDrop to ensure we have valid padding values
-        guard leftPadding > 0, rightPadding > 0 else { return .zero }
+        guard let left = auxiliaryTopLeftArea, let right = auxiliaryTopRightArea,
+              left.width > 0, right.width > 0 else { return .zero }
 
-        let notchWidth = frame.width - leftPadding - rightPadding
+        let notchWidth = frame.width - left.width - right.width
 
         return CGSize(width: notchWidth, height: notchHeight)
     }
 
-    /// Whether this screen has a hardware notch.
     var hasNotch: Bool {
         notchSize != .zero
-    }
-
-    /// The frame of the notch area in screen coordinates.
-    /// Returns `.zero` if there is no notch.
-    var notchFrame: CGRect {
-        guard hasNotch else { return .zero }
-
-        let leftPadding = auxiliaryTopLeftArea?.width ?? 0
-        let notchY = frame.maxY - safeAreaInsets.top
-
-        return CGRect(
-            x: frame.minX + leftPadding,
-            y: notchY,
-            width: notchSize.width,
-            height: notchSize.height
-        )
     }
 
     /// Whether this is the built-in display.

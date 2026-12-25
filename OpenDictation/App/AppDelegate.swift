@@ -371,14 +371,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             
             switch sm.state {
-            case .success:
-                panel.showSuccessAndDismiss()
-            case .copiedToClipboard:
-                panel.showClipboardAndDismiss()
+            case .success, .copiedToClipboard:
+                panel.dismiss(after: NotchOverlayPanel.successDisplayDuration)
             case .error:
-                panel.showErrorAndDismiss()
+                panel.dismiss(after: NotchOverlayPanel.errorDisplayDuration)
             case .empty:
-                panel.showEmptyAndDismiss()
+                panel.dismiss(after: NotchOverlayPanel.shakeCompleteDuration)
             default:
                 panel.hide()
             }
@@ -542,16 +540,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.notchPanel?.setVisualState(.recording)
                 case .processing:
                     self.notchPanel?.setVisualState(.processing)
-                case .success:
+                case .success, .copiedToClipboard:
                     self.playFeedbackAndRestoreVolume(sessionID: sessionID, stateMachine: sm) {
                         $0.playSuccessSound()
                     }
                     self.notchPanel?.setVisualState(.success)
-                case .copiedToClipboard:
-                    self.playFeedbackAndRestoreVolume(sessionID: sessionID, stateMachine: sm) {
-                        $0.playSuccessSound()
-                    }
-                    self.notchPanel?.setVisualState(.copiedToClipboard)
                 case .error(let message):
                     self.lastErrorItem.title = "Last error: \(message)"
                     self.lastErrorItem.isHidden = false
