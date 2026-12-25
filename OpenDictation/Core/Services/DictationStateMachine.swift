@@ -61,13 +61,6 @@ final class DictationStateMachine: ObservableObject {
     /// The context profile captured at hotkey press (persists across states)
     var currentContext: ContextProfile = .prose
     
-    // MARK: - Mock Mode
-    
-    /// When true, state transitions occur without triggering service callbacks.
-    /// Used for testing UI states without real recording/transcription.
-    /// Auto-disables when state returns to `.idle`.
-    var isMockMode: Bool = false
-    
     // MARK: - Callbacks
     
     /// Called when recording should start
@@ -104,9 +97,7 @@ final class DictationStateMachine: ObservableObject {
             currentContext = context
             state = .recording
             onShowPanel?(sessionID)
-            if !isMockMode {
-                onStartRecording?(sessionID)
-            }
+            onStartRecording?(sessionID)
             
         // MARK: From Recording
         case (.recording, .hotkeyPressed(let context)):
@@ -129,9 +120,8 @@ final class DictationStateMachine: ObservableObject {
             handleTranscriptionResult(.failure(error))
             
         case (.recording, .escapePressed):
-            let sessionID = activeSessionID
             state = .cancelled
-            if !isMockMode, let sessionID {
+            if let sessionID = activeSessionID {
                 onCancel?(sessionID)
             }
             onHidePanel?()
@@ -146,9 +136,8 @@ final class DictationStateMachine: ObservableObject {
             handleTranscriptionResult(.failure(error))
             
         case (.processing, .escapePressed):
-            let sessionID = activeSessionID
             state = .cancelled
-            if !isMockMode, let sessionID {
+            if let sessionID = activeSessionID {
                 onCancel?(sessionID)
             }
             onHidePanel?()
@@ -162,11 +151,6 @@ final class DictationStateMachine: ObservableObject {
             state = .idle
             activeSessionID = nil
             isStopRequested = false
-            // Auto-disable mock mode when returning to idle
-            if isMockMode {
-                isMockMode = false
-                logger.debug("Mock mode auto-disabled")
-            }
             
         // MARK: Force Reset (System Interruptions)
         case (_, .forceReset):
@@ -175,10 +159,6 @@ final class DictationStateMachine: ObservableObject {
             state = .idle
             activeSessionID = nil
             isStopRequested = false
-            if isMockMode {
-                isMockMode = false
-                logger.debug("Mock mode auto-disabled via force reset")
-            }
             logger.info("State machine force reset from \(String(describing: previousState))")
             
         // MARK: Invalid Transitions (Ignored)
@@ -207,9 +187,7 @@ final class DictationStateMachine: ObservableObject {
         currentContext = context
         isStopRequested = true
 
-        if !isMockMode {
-            onStopRecording?(sessionID)
-        }
+        onStopRecording?(sessionID)
     }
     
     private func handleTranscriptionResult(_ result: TranscriptionResult) {
@@ -220,19 +198,14 @@ final class DictationStateMachine: ObservableObject {
                 state = .empty
                 // Empty result - shake animation, no text insertion
             } else {
-                // In mock mode, skip text insertion and just go to success
-                if isMockMode {
+                let deliveryResult = onInsertText?(trimmed) ?? .failed("Text delivery unavailable.")
+                switch deliveryResult {
+                case .inserted:
                     state = .success
-                } else {
-                    let deliveryResult = onInsertText?(trimmed) ?? .failed("Text delivery unavailable.")
-                    switch deliveryResult {
-                    case .inserted:
-                        state = .success
-                    case .copiedOnly:
-                        state = .copiedToClipboard
-                    case .failed(let message):
-                        state = .error(message: message)
-                    }
+                case .copiedOnly:
+                    state = .copiedToClipboard
+                case .failed(let message):
+                    state = .error(message: message)
                 }
             }
             

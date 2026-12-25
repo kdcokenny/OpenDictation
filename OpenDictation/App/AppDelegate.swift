@@ -617,32 +617,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
     #if DEBUG
     
-    /// Tests error flow using mock mode (no real recording/transcription)
+    /// Shows the error state. The session fails before the recording task runs its own
+    /// state check, so the microphone never opens.
     @objc private func testErrorFlow() {
-        let sm = stateMachine
-        
-        // Enable mock mode to prevent real recording
-        sm.isMockMode = true
-        
-        print("[Test] Error: recording → processing → error (mock mode)")
-        sm.send(.hotkeyPressed(context: .prose))  // → .recording (no real recording)
-        guard let sessionID = sm.activeSessionID else { return }
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak sm] in
-            sm?.send(.stopRecording(context: .prose))
-            
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak sm] in
-                sm?.send(.transcriptionStarted(sessionID: sessionID))  // → .processing
-            }
-            
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak sm] in
-                sm?.send(.transcriptionFailed(
-                    sessionID: sessionID,
-                    error: "Network connection failed"
-                ))  // → .error
-                // Mock mode auto-disables when state returns to .idle
-            }
-        }
+        guard stateMachine.state == .idle else { return }
+
+        stateMachine.send(.hotkeyPressed(context: .prose))
+        guard let sessionID = stateMachine.activeSessionID else { return }
+        stateMachine.send(.transcriptionFailed(sessionID: sessionID, error: "Network connection failed"))
     }
     
     #endif
