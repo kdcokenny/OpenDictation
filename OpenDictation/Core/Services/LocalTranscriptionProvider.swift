@@ -37,15 +37,7 @@ actor LocalTranscriptionProvider: TranscriptionProvider {
             throw WhisperError.modelNotFound
         }
         
-        // Load model if needed (different model or not loaded)
-        if loadedModelName != selectedModel.name || whisperContext == nil {
-            try await loadModel(selectedModel)
-        }
-        
-        guard let modelContext = whisperContext else {
-            logger.error("Whisper context not available after load")
-            throw WhisperError.modelLoadFailed
-        }
+        let modelContext = try loadModel(selectedModel)
         
         // Configure transcription parameters from UserDefaults
         // Use shared "language" key (same as cloud mode) for consistency
@@ -82,12 +74,7 @@ actor LocalTranscriptionProvider: TranscriptionProvider {
         logger.info("Loaded \(samples.count) audio samples, starting transcription")
         
         // Run transcription
-        let success = try await modelContext.fullTranscribe(samples: samples)
-        
-        guard success else {
-            logger.error("Whisper transcription failed")
-            throw WhisperError.transcriptionFailed
-        }
+        try await modelContext.fullTranscribe(samples: samples)
         
         // Get result
         let rawText = await modelContext.getTranscription()
@@ -98,34 +85,28 @@ actor LocalTranscriptionProvider: TranscriptionProvider {
     
     // MARK: - Model Management
     
-    /// Loads a Whisper model from disk.
-    private func loadModel(_ model: DownloadedModel) async throws {
+    /// Returns the loaded context for the model, loading it from disk when needed.
+    private func loadModel(_ model: DownloadedModel) throws -> WhisperContext {
+        if let whisperContext, loadedModelName == model.name {
+            return whisperContext
+        }
+        
         logger.info("Loading model: \(model.name)")
         
-        // Release existing context
-        await releaseContext()
+        // Free the old model first so two models are never in memory together.
+        releaseContext()
         
-        // Create new context
-        do {
-            whisperContext = try await WhisperContext.createContext(path: model.url.path)
-            loadedModelName = model.name
-            logger.info("Model \(model.name) loaded successfully")
-        } catch {
-            logger.error("Failed to load model: \(error.localizedDescription)")
-            whisperContext = nil
-            loadedModelName = nil
-            throw error
-        }
+        let context = try WhisperContext.createContext(path: model.url.path)
+        whisperContext = context
+        loadedModelName = model.name
+        logger.info("Model \(model.name) loaded successfully")
+        return context
     }
     
-    /// Releases the current whisper context to free memory.
-    func releaseContext() async {
-        if let context = whisperContext {
-            await context.releaseResources()
-        }
+    /// Drops the current whisper context, which frees its model.
+    func releaseContext() {
         whisperContext = nil
         loadedModelName = nil
-        logger.debug("Whisper context released")
     }
 
     /// Loads the selected installed model without changing the selection or downloading.
@@ -137,10 +118,6 @@ actor LocalTranscriptionProvider: TranscriptionProvider {
             throw WhisperError.modelNotFound
         }
 
-        guard loadedModelName != selectedModel.name || whisperContext == nil else {
-            return
-        }
-
-        try await loadModel(selectedModel)
+        _ = try loadModel(selectedModel)
     }
 }

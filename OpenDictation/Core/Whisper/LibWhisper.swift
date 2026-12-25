@@ -12,10 +12,10 @@ actor WhisperContext {
     
     // MARK: - Properties
     
-    private nonisolated(unsafe) var context: OpaquePointer?
-    private var vadModelPath: String?
+    private nonisolated(unsafe) let context: OpaquePointer
+    private let vadModelPath: String?
     
-    private let logger = Logger.app(category: "WhisperContext")
+    fileprivate static let logger = Logger.app(category: "WhisperContext")
     
     // MARK: - Settings
     
@@ -33,24 +33,27 @@ actor WhisperContext {
     
     // MARK: - Lifecycle
     
-    private init() {}
-    
-    init(context: OpaquePointer) {
+    private init(context: OpaquePointer, vadModelPath: String?) {
         self.context = context
+        self.vadModelPath = vadModelPath
     }
     
     deinit {
-        if let context = context {
-            whisper_free(context)
-        }
+        whisper_free(context)
+        Self.logger.debug("Whisper context resources released")
     }
     
     // MARK: - Factory
     
     /// Creates a new WhisperContext by loading a model from the given path.
-    static func createContext(path: String) async throws -> WhisperContext {
-        let whisperContext = WhisperContext()
-        try await whisperContext.initializeModel(path: path)
+    static func createContext(path: String) throws -> WhisperContext {
+        var params = whisper_context_default_params()
+        params.flash_attn = true
+        
+        guard let context = whisper_init_from_file_with_params(path, params) else {
+            logger.error("Failed to load model at \(path)")
+            throw WhisperError.modelLoadFailed
+        }
         
         let vadModelURL = Bundle.main.url(
             forResource: "ggml-silero-v5.1.2",
@@ -58,11 +61,9 @@ actor WhisperContext {
             subdirectory: "Models"
         )
         if vadModelURL == nil {
-            whisperContext.logger.warning("VAD model not found in bundle - VAD will be disabled")
+            logger.warning("VAD model not found in bundle - VAD will be disabled")
         }
-        await whisperContext.setVADModelPath(vadModelURL?.path)
-        
-        return whisperContext
+        return WhisperContext(context: context, vadModelPath: vadModelURL?.path)
     }
     
     // MARK: - Configuration
@@ -85,14 +86,10 @@ actor WhisperContext {
     
     /// Performs full transcription on the provided audio samples.
     /// - Parameter samples: Float32 audio samples (16kHz, mono)
-    /// - Returns: true if transcription succeeded, false otherwise
-    func fullTranscribe(samples: [Float]) async throws -> Bool {
+    func fullTranscribe(samples: [Float]) async throws {
         let cancellationState = WhisperCancellationState()
-        return try await withTaskCancellationHandler {
-            if Task.isCancelled {
-                cancellationState.cancel()
-            }
-            return try runFullTranscription(
+        try await withTaskCancellationHandler {
+            try runFullTranscription(
                 samples: samples,
                 cancellationState: cancellationState
             )
@@ -104,12 +101,7 @@ actor WhisperContext {
     private func runFullTranscription(
         samples: [Float],
         cancellationState: WhisperCancellationState
-    ) throws -> Bool {
-        guard let context = context else {
-            logger.error("No whisper context available")
-            return false
-        }
-        
+    ) throws {
         let maxThreads = max(1, min(8, cpuCount() - 2))
         var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
 
@@ -141,13 +133,7 @@ actor WhisperContext {
         params.single_segment = false
         params.temperature = temperature
 
-        let cancellationPointer = Unmanaged.passRetained(cancellationState).toOpaque()
-        defer {
-            Unmanaged<WhisperCancellationState>
-                .fromOpaque(cancellationPointer)
-                .release()
-        }
-        params.abort_callback_user_data = cancellationPointer
+        params.abort_callback_user_data = Unmanaged.passUnretained(cancellationState).toOpaque()
         params.abort_callback = { userData in
             guard let userData else { return false }
             let state = Unmanaged<WhisperCancellationState>
@@ -171,29 +157,24 @@ actor WhisperContext {
             vadParams.speech_pad_ms = 30
             vadParams.samples_overlap = 0.1
             params.vad_params = vadParams
-            
-            logger.debug("VAD enabled with threshold 0.50")
         } else {
             params.vad = false
-            logger.debug("VAD disabled (no model path)")
+            Self.logger.debug("VAD disabled (no model path)")
         }
         
         // Run transcription
-        let success = whisper_full(context, params, samples, Int32(samples.count)) == 0
+        let status = whisper_full(context, params, samples, Int32(samples.count))
         if cancellationState.isCancelled {
             throw CancellationError()
         }
-        if !success {
-            logger.error("Failed to run whisper_full")
+        guard status == 0 else {
+            Self.logger.error("whisper_full failed with status \(status)")
+            throw WhisperError.transcriptionFailed
         }
-        
-        return success
     }
     
     /// Gets the transcription result from the last fullTranscribe call.
     func getTranscription() -> String {
-        guard let context = context else { return "" }
-        
         var transcription = ""
         let segmentCount = whisper_full_n_segments(context)
         
@@ -204,44 +185,6 @@ actor WhisperContext {
         }
         
         return transcription
-    }
-    
-    /// Releases all resources held by this context.
-    func releaseResources() {
-        if let context = context {
-            whisper_free(context)
-            self.context = nil
-        }
-        logger.debug("Whisper context resources released")
-    }
-    
-    // MARK: - Private
-    
-    private func initializeModel(path: String) throws {
-        var params = whisper_context_default_params()
-        
-        #if targetEnvironment(simulator)
-        params.use_gpu = false
-        logger.info("Running on simulator, using CPU")
-        #else
-        params.flash_attn = true
-        logger.info("Flash attention enabled for Metal")
-        #endif
-        
-        guard let context = whisper_init_from_file_with_params(path, params) else {
-            logger.error("Failed to load model at \(path)")
-            throw WhisperError.modelLoadFailed
-        }
-        
-        self.context = context
-        logger.info("Model loaded successfully from \(path)")
-    }
-    
-    private func setVADModelPath(_ path: String?) {
-        self.vadModelPath = path
-        if path != nil {
-            logger.debug("VAD model path set")
-        }
     }
 }
 
@@ -271,7 +214,7 @@ private struct OwnedCString {
 }
 
 /// Thread-safe state shared with whisper.cpp's C abort callback.
-/// `runFullTranscription` retains it until `whisper_full` returns.
+/// `runFullTranscription` keeps it alive until `whisper_full` returns.
 final class WhisperCancellationState: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false

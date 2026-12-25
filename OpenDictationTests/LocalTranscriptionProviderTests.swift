@@ -48,6 +48,12 @@ final class LocalTranscriptionProviderTests: XCTestCase {
         }
     }
 
+    func testMissingModelThrowsModelLoadFailed() {
+        XCTAssertThrowsError(try WhisperContext.createContext(path: "/nonexistent/model.bin")) { error in
+            XCTAssertEqual(error as? WhisperError, .modelLoadFailed)
+        }
+    }
+
     func testWhisperCancellationHandlerSignalsTheAbortState() async throws {
         let state = WhisperCancellationState()
         let transcription = Task.detached {
