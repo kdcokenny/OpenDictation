@@ -52,9 +52,15 @@ actor WhisperContext {
         let whisperContext = WhisperContext()
         try await whisperContext.initializeModel(path: path)
         
-        // Load VAD model from bundle resources
-        let vadModelPath = await VADModelManager.shared.getModelPath()
-        await whisperContext.setVADModelPath(vadModelPath)
+        let vadModelURL = Bundle.main.url(
+            forResource: "ggml-silero-v5.1.2",
+            withExtension: "bin",
+            subdirectory: "Models"
+        )
+        if vadModelURL == nil {
+            whisperContext.logger.warning("VAD model not found in bundle - VAD will be disabled")
+        }
+        await whisperContext.setVADModelPath(vadModelURL?.path)
         
         return whisperContext
     }
