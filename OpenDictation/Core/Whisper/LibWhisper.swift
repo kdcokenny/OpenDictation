@@ -28,6 +28,10 @@ actor WhisperContext {
     }
     
     static func createContext(path: String) throws -> WhisperContext {
+        // The app keeps its model loaded until it exits. Since 1.8.3, ggml aborts at exit if a loaded
+        // model still has Metal residency sets. ggml reads this when it first creates the Metal device.
+        setenv("GGML_METAL_NO_RESIDENCY", "1", 1)
+
         var params = whisper_context_default_params()
         params.flash_attn = true
         

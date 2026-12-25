@@ -94,10 +94,10 @@ struct SettingsView: View {
                         Text(name).tag(code)
                     }
                 }
-                .onChange(of: language) { _, newLanguage in
+                .onChange(of: language) {
                     Task {
                         if transcriptionMode == .local && localEngine == .whisper {
-                            await modelManager.handleLanguageChange(to: newLanguage)
+                            await modelManager.checkAndUpgradeIfNeeded()
                         }
                         await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
                     }
@@ -315,7 +315,7 @@ struct SettingsView: View {
         Task {
             if transcriptionMode == .local, localEngine == .whisper,
                !modelManager.currentModelSupportsLanguage(language) {
-                await modelManager.handleLanguageChange(to: language)
+                await modelManager.checkAndUpgradeIfNeeded()
             }
             await TranscriptionCoordinator.shared.prewarmSelectedLocalModel()
         }

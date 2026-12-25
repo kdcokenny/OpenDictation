@@ -1,4 +1,5 @@
 @testable import OpenDictation
+import Network
 import XCTest
 
 @MainActor
@@ -161,16 +162,28 @@ final class ModelManagerTests: XCTestCase {
         let manager = managerWithInstalledModels(["ggml-base.en", "ggml-base"], selected: "ggml-base.en")
         XCTAssertFalse(manager.currentModelSupportsLanguage("es"))
 
-        await manager.handleLanguageChange(to: "es")
+        UserDefaults.standard.set("es", forKey: "language")
+        await manager.checkAndUpgradeIfNeeded()
 
         XCTAssertEqual(manager.selectedModelName, "ggml-base")
+    }
+
+    func testResetToAutomaticUsesTheBundledModelWhileTheRecommendedOneIsMissing() async {
+        let manager = managerWithInstalledModels(["ggml-tiny", "ggml-base.en"], selected: "ggml-tiny")
+        manager.selectModel("ggml-base.en")
+        UserDefaults.standard.set("es", forKey: "language")
+
+        await manager.resetToAutomatic()
+
+        XCTAssertFalse(manager.isModelDownloaded(manager.recommendedModelName))
+        XCTAssertEqual(manager.selectedModelName, "ggml-tiny")
     }
 
     func testSwitchingToEnglishSelectsAnInstalledEnglishModel() async {
         let manager = managerWithInstalledModels(["ggml-base.en", "ggml-base"], selected: "ggml-base")
         UserDefaults.standard.set("en", forKey: "language")
 
-        await manager.handleLanguageChange(to: "en")
+        await manager.checkAndUpgradeIfNeeded()
 
         XCTAssertEqual(manager.selectedModelName, "ggml-base.en")
         XCTAssertFalse(manager.isManualModelOverride)
@@ -261,6 +274,7 @@ final class ModelManagerTests: XCTestCase {
     }
 
     /// An 8 GB M2 Mac, where the language decides between the two base models.
+    /// Macs have no cellular interface, so the monitor keeps automatic downloads off.
     private func managerWithInstalledModels(_ names: [String], selected: String) -> ModelManager {
         let installed = names.map {
             DownloadedModel(name: $0, url: tempDirectory.appendingPathComponent("\($0).bin"))
@@ -269,6 +283,7 @@ final class ModelManagerTests: XCTestCase {
         return ModelManager(
             modelsDirectory: tempDirectory,
             capabilities: SystemCapabilities(ramGB: 8, chipGeneration: 2),
+            networkMonitor: NWPathMonitor(requiredInterfaceType: .cellular),
             modelScanner: { _, _ in
                 ModelDirectoryScan(
                     downloadedModels: installed, validationErrors: [:], unrecognizedFiles: [], directoryError: nil
