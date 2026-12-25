@@ -4,7 +4,7 @@ import os.log
 
 /// A simple service for securely storing and retrieving sensitive data in the macOS Keychain.
 /// Used primarily for API key storage.
-final class KeychainService: @unchecked Sendable {
+final class KeychainService: Sendable {
   
   static let shared = KeychainService()
   
@@ -22,8 +22,6 @@ final class KeychainService: @unchecked Sendable {
   /// - Returns: true if successful, false otherwise
   @discardableResult
   func save(_ value: String, for key: String) -> Bool {
-    guard let data = value.data(using: .utf8) else { return false }
-    
     // Delete any existing item first
     delete(key)
     
@@ -31,7 +29,7 @@ final class KeychainService: @unchecked Sendable {
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
       kSecAttrAccount as String: key,
-      kSecValueData as String: data,
+      kSecValueData as String: Data(value.utf8),
       kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlocked
     ]
     
@@ -72,9 +70,7 @@ final class KeychainService: @unchecked Sendable {
   
   /// Deletes a value from the Keychain.
   /// - Parameter key: The key to delete
-  /// - Returns: true if successful or item didn't exist, false on error
-  @discardableResult
-  func delete(_ key: String) -> Bool {
+  func delete(_ key: String) {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
@@ -82,7 +78,9 @@ final class KeychainService: @unchecked Sendable {
     ]
     
     let status = SecItemDelete(query as CFDictionary)
-    return status == errSecSuccess || status == errSecItemNotFound
+    if status != errSecSuccess, status != errSecItemNotFound {
+      logger.error("Failed to delete key '\(key)': \(status)")
+    }
   }
 }
 
