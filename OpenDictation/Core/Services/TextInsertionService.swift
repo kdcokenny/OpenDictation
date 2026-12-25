@@ -21,7 +21,6 @@ enum TextDeliveryResult: Equatable {
 /// Hardening techniques from industry analysis:
 /// - `.combinedSessionState` for proper event coordination
 /// - Full pasteboard preservation (all types)
-/// - Concurrency lock to prevent overlapping operations
 /// - Event source suppression to prevent input interference
 /// - Explicit Command key events for maximum app compatibility
 @MainActor
@@ -32,22 +31,12 @@ final class TextInsertionService {
     private let pasteSimulator: (() -> Bool)?
     private let clipboardRestoreDelay: Duration
     
-    // MARK: - Concurrency Control
-    
-    /// Lock protecting insertion state to prevent concurrent paste operations
-    private static let insertionLock = NSLock()
-    
-    /// Flag indicating if a paste operation is in progress
-    private static var isInserting = false
-    
     // MARK: - Deferred Clipboard Restoration
     
-    /// Saved pasteboard contents pending restoration (set after successful paste)
-    private var pendingRestore: SavedPasteboardContents?
-    
-    /// Pasteboard generation written by this service. Any later write belongs to
-    /// the user or another app, even when it contains the same text.
-    private var insertedPasteboardChangeCount: Int?
+    /// What to put back after a successful paste. `changeCount` is the pasteboard generation
+    /// written by this service. Any later write belongs to the user or another app, even when
+    /// it contains the same text.
+    private var pendingRestore: (contents: SavedPasteboardContents, changeCount: Int)?
 
     /// Restores the clipboard once the target app has had time to read the paste.
     private var clipboardRestoreTask: Task<Void, Never>?
@@ -79,25 +68,6 @@ final class TextInsertionService {
         // A new delivery must not replace restoration state from an earlier paste.
         restoreClipboard()
 
-        // Acquire lock and check for concurrent operation
-        Self.insertionLock.lock()
-        
-        guard !Self.isInserting else {
-            Self.insertionLock.unlock()
-            logger.warning("Paste operation already in progress, rejecting concurrent call")
-            return .failed("Paste operation already in progress.")
-        }
-        
-        Self.isInserting = true
-        Self.insertionLock.unlock()
-        
-        // Ensure flag is always reset on exit
-        defer {
-            Self.insertionLock.lock()
-            Self.isInserting = false
-            Self.insertionLock.unlock()
-        }
-        
         let pasteboard = NSPasteboard.general
         
         let canPaste = accessibilityChecker.isAccessibilityGranted
@@ -127,8 +97,7 @@ final class TextInsertionService {
 
         // Keep the generation returned by our write. Reading it again here could
         // mistake another app's copy for our own and restore over that newer data.
-        pendingRestore = savedContents
-        insertedPasteboardChangeCount = insertedChangeCount
+        pendingRestore = (savedContents, insertedChangeCount)
         scheduleClipboardRestore()
         return .inserted
     }
@@ -141,22 +110,15 @@ final class TextInsertionService {
         clipboardRestoreTask?.cancel()
         clipboardRestoreTask = nil
 
-        guard let savedContents = pendingRestore else {
-            insertedPasteboardChangeCount = nil
-            return
-        }
-
-        let expectedChangeCount = insertedPasteboardChangeCount
+        guard let pending = pendingRestore else { return }
         pendingRestore = nil
-        insertedPasteboardChangeCount = nil
 
         let pasteboard = NSPasteboard.general
         
         // changeCount identifies writes, so copying identical text still protects the
         // user's newer clipboard contents from restoration.
-        if let expectedChangeCount,
-           pasteboard.changeCount == expectedChangeCount {
-            restorePasteboardContents(savedContents, to: pasteboard)
+        if pasteboard.changeCount == pending.changeCount {
+            restorePasteboardContents(pending.contents, to: pasteboard)
             logger.debug("Clipboard restored after paste")
         } else {
             logger.debug("Clipboard changed since paste, skipping restore")
@@ -166,7 +128,6 @@ final class TextInsertionService {
     // MARK: - Private Helpers
 
     private func scheduleClipboardRestore() {
-        clipboardRestoreTask?.cancel()
         let delay = clipboardRestoreDelay
 
         clipboardRestoreTask = Task { [weak self] in
