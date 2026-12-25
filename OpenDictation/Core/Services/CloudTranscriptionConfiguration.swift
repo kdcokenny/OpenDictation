@@ -1,6 +1,9 @@
 import Foundation
 
 struct CloudTranscriptionConfiguration: Sendable {
+    static let defaultBaseURL = "https://api.openai.com/v1"
+    static let defaultModel = "whisper-1"
+
     var baseURL: String
     var model: String
     var language: String
@@ -9,8 +12,8 @@ struct CloudTranscriptionConfiguration: Sendable {
     static func load() -> Self {
         let defaults = UserDefaults.standard
         return Self(
-            baseURL: defaults.string(forKey: "baseURL") ?? "https://api.openai.com/v1",
-            model: defaults.string(forKey: "model") ?? "whisper-1",
+            baseURL: defaults.string(forKey: "baseURL") ?? defaultBaseURL,
+            model: defaults.string(forKey: "model") ?? defaultModel,
             language: defaults.string(forKey: "language") ?? "auto",
             temperature: defaults.double(forKey: "temperature")
         )
@@ -23,7 +26,7 @@ struct CloudTranscriptionConfiguration: Sendable {
     /// The model name that is sent. A blank name falls back to OpenAI's default for every service.
     static func resolvedModelName(_ model: String) -> String {
         let name = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? "whisper-1" : name
+        return name.isEmpty ? defaultModel : name
     }
 
     var languageHint: String? {
@@ -42,7 +45,7 @@ struct CloudTranscriptionConfiguration: Sendable {
 
     func endpoint() throws -> URL {
         let address = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolved = address.isEmpty ? "https://api.openai.com/v1" : address
+        let resolved = address.isEmpty ? Self.defaultBaseURL : address
         guard var components = URLComponents(string: resolved) else {
             throw TranscriptionError.invalidURL
         }

@@ -1,7 +1,6 @@
 import AppKit
 
 /// Detects context profile from the frontmost application at dictation time.
-/// Follows Law #1: Early Exit - unknown apps default to prose.
 enum ContextDetector {
 
   /// Bundle identifiers for developer applications.
@@ -59,9 +58,6 @@ enum ContextDetector {
     "org.tabby"
   ]
 
-  /// Detects the current context profile based on frontmost application.
-  /// Called at dictation trigger time (Option+Space).
-  ///
   /// - Returns: `.code` if in a developer app, `.prose` otherwise.
   static func detect() -> ContextProfile {
     profile(forBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)

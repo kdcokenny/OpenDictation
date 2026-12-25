@@ -54,7 +54,7 @@ actor LocalTranscriptionProvider: TranscriptionProvider {
         // Local mode uses deterministic transcription (temperature = 0)
         let temperature: Float = 0.0
         // Use pre-captured context (passed from boundary)
-        let initialPrompt: String? = context.whisperPrompt
+        let initialPrompt = try context.whisperPrompt
         // No translation - user selects language directly
         let translateToEnglish = false
         

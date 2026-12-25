@@ -32,7 +32,7 @@ struct TranscriptionOutputFilter {
         for marker in [annotation, controlToken] {
             // A marker directly before punctuation also takes the space before it.
             let pattern = #"(?i)(?:[\t ]*"# + marker + #"(?=[.,!?;:…])|"# + marker + ")"
-            result = replacingMatches(in: result, pattern: pattern)
+            result = result.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
         }
 
         if removeFillerWords {
@@ -61,21 +61,7 @@ struct TranscriptionOutputFilter {
             + #"|(?:,?[\t ]*"# + filler + #")+(?=[.!?…;:]|[\t ]*$)"#
             // Anywhere else: drop the filler and the comma after it.
             + "|" + filler + ",?)"
-        return replacingMatches(in: text, pattern: pattern)
-    }
-
-    private static func replacingMatches(in text: String, pattern: String) -> String {
-        guard let expression = try? NSRegularExpression(pattern: pattern) else {
-            assertionFailure("Invalid transcription cleanup pattern")
-            return text
-        }
-
-        let range = NSRange(text.startIndex..., in: text)
-        return expression.stringByReplacingMatches(
-            in: text,
-            range: range,
-            withTemplate: ""
-        )
+        return text.replacingOccurrences(of: pattern, with: "", options: .regularExpression)
     }
 
     private static func normalizeWhitespace(in text: String) -> String {
