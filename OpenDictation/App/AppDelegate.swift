@@ -37,7 +37,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var settingsWindow: NSWindow?
     private var recentWindow: NSWindow?
     private var cancellables = Set<AnyCancellable>()
-    private var activeHistoryEntryID: UUID?
     private var currentHistoryEntryID: UUID?
     
     /// The session that currently owns the microphone recorder.
@@ -322,7 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let self else { return .failed("Text delivery unavailable.") }
 
             let result = self.textInsertionService.insertText(text)
-            if let entryID = self.activeHistoryEntryID {
+            if let entryID = self.currentHistoryEntryID {
                 self.dictationHistoryService?.markDelivery(id: entryID, result: result)
             }
             return result
@@ -384,8 +383,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             )
             self.currentHistoryEntryID = historyEntryID
 
-            self.logger.debug("Recording stopped, starting transcription...")
-            
             // Notify that transcription has started (shows processing state)
             // Brief delay to allow UI to update
             DispatchQueue.main.asyncAfter(deadline: .now() + Timing.transcriptionStartedDelay) { [weak self] in
@@ -404,36 +401,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     // Check if task was cancelled
                     guard !Task.isCancelled else { return }
                     
-                    await MainActor.run {
-                        guard let self, self.stateMachine.activeSessionID == sessionID else { return }
+                    guard let self, self.stateMachine.activeSessionID == sessionID else { return }
 
-                        self.dictationHistoryService?.markTranscriptionSucceeded(
-                            id: historyEntryID,
-                            text: text
-                        )
-                        self.currentHistoryEntryID = nil
-                        self.activeHistoryEntryID = historyEntryID
-                        self.stateMachine.send(.transcriptionCompleted(sessionID: sessionID, text: text))
-                        self.activeHistoryEntryID = nil
-                    }
+                    self.dictationHistoryService?.markTranscriptionSucceeded(
+                        id: historyEntryID,
+                        text: text
+                    )
+                    self.stateMachine.send(.transcriptionCompleted(sessionID: sessionID, text: text))
+                    self.currentHistoryEntryID = nil
                 } catch {
                     // Check if task was cancelled
                     guard !Task.isCancelled else { return }
                     
                     self?.logger.error("Transcription failed: \(error.localizedDescription)")
-                    await MainActor.run {
-                        guard let self, self.stateMachine.activeSessionID == sessionID else { return }
+                    guard let self, self.stateMachine.activeSessionID == sessionID else { return }
 
-                        self.dictationHistoryService?.markTranscriptionFailed(
-                            id: historyEntryID,
-                            message: error.localizedDescription
-                        )
-                        self.currentHistoryEntryID = nil
-                        self.stateMachine.send(.transcriptionFailed(
-                            sessionID: sessionID,
-                            error: error.localizedDescription
-                        ))
-                    }
+                    self.dictationHistoryService?.markTranscriptionFailed(
+                        id: historyEntryID,
+                        message: error.localizedDescription
+                    )
+                    self.currentHistoryEntryID = nil
+                    self.stateMachine.send(.transcriptionFailed(
+                        sessionID: sessionID,
+                        error: error.localizedDescription
+                    ))
                 }
             }
             self.transcriptions[sessionID] = (task, audioURL)
@@ -655,7 +646,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         do {
             try recordingService.startRecording()
             recordingSessionID = sessionID
-            logger.debug("Recording started")
             duckVolumeAndPlayStartSound(sessionID: sessionID)
         } catch {
             logger.error("Failed to start recording: \(error.localizedDescription)")
@@ -737,11 +727,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let entryID = currentHistoryEntryID {
             dictationHistoryService?.discardEntry(id: entryID)
             currentHistoryEntryID = nil
-        }
-
-        if let entryID = activeHistoryEntryID {
-            dictationHistoryService?.discardEntry(id: entryID)
-            activeHistoryEntryID = nil
         }
     }
     
