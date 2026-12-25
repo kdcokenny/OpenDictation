@@ -365,10 +365,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         
         stateMachine.onStartRecording = { [weak self] sessionID in
             Task { @MainActor [weak self] in
-                guard self?.stateMachine.activeSessionID == sessionID,
-                      self?.stateMachine.state == .recording,
-                      self?.stateMachine.isStopRequested == false else { return }
-
                 let validationError = await TranscriptionCoordinator.shared.validateCurrentMode()
 
                 guard let self,
@@ -653,10 +649,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - Recording Helpers
 
     private func requestMicrophoneAndStartRecording(sessionID: UUID) {
-        guard stateMachine.activeSessionID == sessionID,
-              stateMachine.state == .recording,
-              !stateMachine.isStopRequested else { return }
-
         if permissionsManager.isMicrophoneGranted {
             startRecordingInternal(sessionID: sessionID)
             return
@@ -689,10 +681,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
     /// Actually starts recording (called after permission is confirmed).
     private func startRecordingInternal(sessionID: UUID) {
-        guard stateMachine.activeSessionID == sessionID,
-              stateMachine.state == .recording,
-              !stateMachine.isStopRequested else { return }
-
         do {
             try recordingService.startRecording()
             recordingSessionID = sessionID
