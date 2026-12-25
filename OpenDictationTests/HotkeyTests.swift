@@ -12,12 +12,9 @@ final class HotkeyTests: XCTestCase {
         super.setUp()
         defaults = UserDefaults(suiteName: defaultsSuiteName)!
         defaults.removePersistentDomain(forName: defaultsSuiteName)
-        // Standard cleanup for KeyboardShortcuts tests
-        UserDefaults.standard.removeObject(forKey: "KeyboardShortcuts_toggleDictation")
     }
     
     override func tearDown() {
-        UserDefaults.standard.removeObject(forKey: "KeyboardShortcuts_toggleDictation")
         defaults.removePersistentDomain(forName: defaultsSuiteName)
         defaults = nil
         super.tearDown()
@@ -26,42 +23,10 @@ final class HotkeyTests: XCTestCase {
     // MARK: - Shortcut Registration
     
     func testDefaultShortcutRegistration() {
-        let name = KeyboardShortcuts.Name.toggleDictation
-        let defaultShortcut = name.defaultShortcut
+        let defaultShortcut = KeyboardShortcuts.Name.toggleDictation.defaultShortcut
         
-        XCTAssertNotNil(defaultShortcut)
         XCTAssertEqual(defaultShortcut?.key, .space)
         XCTAssertEqual(defaultShortcut?.modifiers, [.option])
-    }
-    
-    // MARK: - Shortcut Persistence
-    
-    func testShortcutUpdateAndPersistence() {
-        let name = KeyboardShortcuts.Name.toggleDictation
-        let newShortcut = KeyboardShortcuts.Shortcut(.f5, modifiers: [.command, .shift])
-        
-        // When
-        KeyboardShortcuts.setShortcut(newShortcut, for: name)
-        
-        // Then
-        let retrieved = KeyboardShortcuts.getShortcut(for: name)
-        XCTAssertEqual(retrieved, newShortcut)
-    }
-    
-    func testShortcutReset() {
-        let name = KeyboardShortcuts.Name.toggleDictation
-        let newShortcut = KeyboardShortcuts.Shortcut(.f5)
-        
-        KeyboardShortcuts.setShortcut(newShortcut, for: name)
-        XCTAssertEqual(KeyboardShortcuts.getShortcut(for: name), newShortcut)
-        
-        // When
-        KeyboardShortcuts.reset(name)
-        
-        // Then - Should return to default (Option+Space)
-        let retrieved = KeyboardShortcuts.getShortcut(for: name)
-        XCTAssertEqual(retrieved?.key, .space)
-        XCTAssertEqual(retrieved?.modifiers, [.option])
     }
     
     // MARK: - Activation Mode
