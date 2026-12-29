@@ -34,9 +34,9 @@ Encode the P12 file without line breaks:
 base64 < DeveloperIDApplication.p12 | tr -d '\n'
 ```
 
-The workflow treats this set as all or nothing and fails if only some values are configured. When none are configured, it uses an ad hoc signature, skips notarization, and labels the GitHub release accordingly. That DMG is suitable for testing, but macOS will not treat it as an identified and notarized distribution.
+The workflow treats this set as all or nothing and fails if only some values are configured. When none are configured, it signs with the self-signed certificate below, skips notarization, and labels the GitHub release accordingly.
 
-## Optional self-signed identity
+## Self-signed identity
 
 Without an Apple Developer account, a self-signed certificate still gives the app a
 stable identity. macOS ties permissions such as Accessibility and the microphone to
@@ -53,8 +53,17 @@ base64 < ~/OpenDictation-signing/certificate.p12 | gh secret set SELF_SIGNED_CER
 gh secret set SELF_SIGNED_CERTIFICATE_PASSWORD < ~/OpenDictation-signing/password
 ```
 
-The workflow uses this identity only when no Developer ID is configured, and treats the
-two secrets as all or nothing.
+Put its SHA-1 fingerprint into `SELF_SIGNED_CERTIFICATE_SHA1` in the release workflow:
+
+```bash
+/usr/bin/openssl pkcs12 -in ~/OpenDictation-signing/certificate.p12 \
+  -passin file:$HOME/OpenDictation-signing/password -nokeys |
+  /usr/bin/openssl x509 -noout -fingerprint -sha1 | sed 's/.*=//; s/://g'
+```
+
+The workflow uses this identity when no Developer ID is configured. It fails before anything
+is published if a secret is missing or the certificate is not the one with that fingerprint,
+because an update with another identity takes the permissions away from every user.
 
 Keep the directory somewhere only the maintainer controls. GitHub never shows a secret
 again, so it is the only copy that can be moved elsewhere. Whoever holds it can sign an app
