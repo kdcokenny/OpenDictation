@@ -16,9 +16,11 @@ final class PageWindow: NSWindow {
         isReleasedWhenClosed = false
         standardWindowButton(.miniaturizeButton)?.isHidden = true
         standardWindowButton(.zoomButton)?.isHidden = true
-        let host = NSHostingView(rootView: LivePage(flow: flow).ignoresSafeArea())
-        host.sizingOptions = []
-        contentView = host
+        let page = NSHostingView(rootView: LivePage(flow: flow).ignoresSafeArea())
+        page.sizingOptions = []
+        page.frame = CGRect(origin: .zero, size: frame.size)
+        page.autoresizingMask = [.width, .height]
+        contentView?.addSubview(page)
         center()
     }
 }

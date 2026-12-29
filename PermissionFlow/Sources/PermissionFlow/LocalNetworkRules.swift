@@ -27,9 +27,10 @@ struct LocalNetworkRules {
         self.rules = rules
     }
 
-    func decision(on app: String) -> Decision {
-        guard let rule = rules.first(where: { $0.app == app }), rule.isDecided else { return .undecided }
-        return rule.isDenied ? .denied : .allowed
+    func decision(on program: SignedProgram) -> Decision {
+        let own = rules.filter { $0.identifier == program.identifier && ($0.path ?? program.path) == program.path }
+        guard !own.isEmpty, own.allSatisfy(\.isDecided) else { return .undecided }
+        return own.contains(where: \.isDenied) ? .denied : .allowed
     }
 }
 
@@ -56,12 +57,14 @@ final class LocalNetworkRuleList: NSObject, NSCoding {
 }
 
 final class LocalNetworkRule: NSObject, NSCoding {
-    let app: String?
+    let identifier: String?
+    let path: String?
     let isDecided: Bool
     let isDenied: Bool
 
     init(coder: NSCoder) {
-        app = coder.decodeObject(forKey: "SigningIdentifier") as? String
+        identifier = coder.decodeObject(forKey: "SigningIdentifier") as? String
+        path = (coder.decodeObject(forKey: "Path") as? String).map { URL(filePath: $0).realPath }
         isDecided = coder.decodeBool(forKey: "MulticastPreferenceSet")
         isDenied = coder.decodeBool(forKey: "DenyMulticast")
     }

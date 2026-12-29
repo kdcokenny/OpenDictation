@@ -15,8 +15,8 @@ public final class PermissionFlow: ObservableObject {
     private var page: PageWindow?
     private var tour: SettingsTour?
 
-    public convenience init(content: FlowContent, system: PermissionSystem = .macOS) {
-        self.init(content: content, system: system, guides: .running)
+    public convenience init(content: FlowContent, system: PermissionSystem? = nil) {
+        self.init(content: content, system: system ?? .macOS(networkHelper: content.networkHelper), guides: .running)
     }
 
     init(content: FlowContent, system: PermissionSystem, guides: Guides) {

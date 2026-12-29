@@ -2,6 +2,16 @@ import Foundation
 import PermissionFlow
 
 @MainActor private var flow: PermissionFlow?
+@MainActor private var networkHelper: NetworkHelper?
+
+@_cdecl("permission_flow_use_network_helper")
+public func useNetworkHelper(
+    program: UnsafePointer<CChar>, ask: @escaping @Sendable @convention(c) (UnsafeMutableRawPointer?) -> Void, context: UnsafeMutableRawPointer?
+) {
+    let program = URL(filePath: String(cString: program))
+    let context = Int(bitPattern: context)
+    onMain { networkHelper = NetworkHelper(program: program) { ask(UnsafeMutableRawPointer(bitPattern: context)) } }
+}
 
 @_cdecl("permission_flow_prepare")
 public func prepare(
@@ -11,7 +21,9 @@ public func prepare(
     let context = Int(bitPattern: context)
     let problem = onMain { () -> String? in
         do {
-            let next = PermissionFlow(content: try JSONDecoder().decode(FlowContent.self, from: content))
+            var content = try JSONDecoder().decode(FlowContent.self, from: content)
+            content.networkHelper = networkHelper
+            let next = PermissionFlow(content: content)
             next.onChange = { onChange?(UnsafeMutableRawPointer(bitPattern: context)) }
             flow?.close()
             flow = next

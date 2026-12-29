@@ -75,7 +75,7 @@ private struct LivePanel: View {
     var body: some View {
         PanelView(
             guide: tour.guide,
-            appName: tour.content.appName,
+            appName: tour.content.nameInSystemSettings(for: tour.guide.permission),
             appURL: tour.content.appURL,
             currentStep: tour.progress.current,
             back: tour.comeBack,

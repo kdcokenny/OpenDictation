@@ -18,9 +18,17 @@ public struct PermissionSystem {
         self.request = request
     }
 
-    public static let macOS = PermissionSystem(state: currentState, request: ask)
+    public static let macOS = macOS(networkHelper: nil)
 
-    private static func currentState(of permission: Permission) -> PermissionState {
+    static func macOS(networkHelper: NetworkHelper?) -> PermissionSystem {
+        let localNetwork = LocalNetwork(helper: networkHelper)
+        return PermissionSystem(
+            state: { currentState(of: $0, localNetwork) },
+            request: { await ask(for: $0, localNetwork) }
+        )
+    }
+
+    private static func currentState(of permission: Permission, _ localNetwork: LocalNetwork) -> PermissionState {
         switch permission {
         case .control:
             controlState(
@@ -34,7 +42,7 @@ public struct PermissionSystem {
         case .notifications:
             state(after: Notifications.decision)
         case .localNetwork:
-            state(after: LocalNetwork.decision)
+            state(after: localNetwork.decision)
         }
     }
 
@@ -47,7 +55,7 @@ public struct PermissionSystem {
         decision == .allowed ? .allowed : .missing
     }
 
-    private static func ask(for permission: Permission) async -> Request {
+    private static func ask(for permission: Permission, _ localNetwork: LocalNetwork) async -> Request {
         switch permission {
         case .control:
             await Registration.forget(["Accessibility"] + (Guides.running.hasProtectionOverride ? ["AccessibilityPerTarget"] : []))
@@ -62,7 +70,7 @@ public struct PermissionSystem {
         case .notifications:
             return await askOnce(Notifications.decision, dialog: Notifications.ask)
         case .localNetwork:
-            let request = await askOnce(LocalNetwork.decision) { LocalNetwork.ask() }
+            let request = await askOnce(localNetwork.decision) { localNetwork.ask() }
             if request == .needsSystemSettings { await SettingsWindows.closeWithTheirOldList() }
             return request
         }
