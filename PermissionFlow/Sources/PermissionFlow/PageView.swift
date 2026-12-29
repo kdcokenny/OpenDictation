@@ -1,7 +1,9 @@
 import SwiftUI
 
 struct PageView: View {
-    static let size = CGSize(width: 600, height: 600)
+    static func size(rows: Int) -> CGSize {
+        CGSize(width: 600, height: 600 + max(0, rows - 3) * 94)
+    }
 
     let content: FlowContent
     let title: (Permission) -> String
@@ -9,6 +11,8 @@ struct PageView: View {
     let allow: (Permission) -> Void
     let back: () -> Void
     let finish: () -> Void
+
+    private var size: CGSize { Self.size(rows: content.rows.count) }
 
     private var next: Permission? {
         content.rows.first { states[$0.permission] != .allowed }?.permission
@@ -54,7 +58,7 @@ struct PageView: View {
             Spacer(minLength: 0)
         }
         .foregroundStyle(Look.ink)
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(width: size.width, height: size.height)
         .overlay(alignment: .bottomLeading) {
             BackButton(fill: 0.08, action: back).padding(12)
         }
@@ -65,7 +69,7 @@ struct PageView: View {
                 .padding(12)
         }
         .background(Look.pageBackground)
-        .animation(.smooth, value: states)
+        .animation(.spring(response: 0.5, dampingFraction: 1), value: states)
     }
 }
 

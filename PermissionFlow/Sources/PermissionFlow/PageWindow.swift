@@ -4,7 +4,7 @@ import SwiftUI
 final class PageWindow: NSWindow {
     init(flow: PermissionFlow) {
         super.init(
-            contentRect: CGRect(origin: .zero, size: PageView.size),
+            contentRect: CGRect(origin: .zero, size: PageView.size(rows: flow.content.rows.count)),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -16,15 +16,17 @@ final class PageWindow: NSWindow {
         isReleasedWhenClosed = false
         standardWindowButton(.miniaturizeButton)?.isHidden = true
         standardWindowButton(.zoomButton)?.isHidden = true
-        let host = NSHostingView(rootView: LivePage(flow: flow))
-        host.safeAreaRegions = []
-        contentView = host
+        let page = NSHostingView(rootView: LivePage(flow: flow).ignoresSafeArea())
+        page.sizingOptions = []
+        page.frame = CGRect(origin: .zero, size: frame.size)
+        page.autoresizingMask = [.width, .height]
+        contentView?.addSubview(page)
         center()
     }
 }
 
 private struct LivePage: View {
-    let flow: PermissionFlow
+    @ObservedObject var flow: PermissionFlow
 
     var body: some View {
         PageView(

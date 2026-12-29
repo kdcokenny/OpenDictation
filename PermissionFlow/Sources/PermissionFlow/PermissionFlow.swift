@@ -2,21 +2,21 @@ import AppKit
 import SwiftUI
 
 @MainActor
-@Observable
-public final class PermissionFlow {
-    public private(set) var states: [Permission: PermissionState]
-    @ObservationIgnored public var onChange: () -> Void = {}
+public final class PermissionFlow: ObservableObject {
+    @Published public private(set) var states: [Permission: PermissionState]
+    public var onChange: () -> Void = {}
 
     let content: FlowContent
     let guides: Guides
+    private static let isOnTour = "PermissionFlowIsOnTour"
     private let system: PermissionSystem
-    @ObservationIgnored private var watch: Task<Void, Never>?
-    @ObservationIgnored private var notifications: Task<Void, Never>?
-    @ObservationIgnored private var page: PageWindow?
-    @ObservationIgnored private var tour: SettingsTour?
+    private var watch: Task<Void, Never>?
+    private var notifications: Task<Void, Never>?
+    private var page: PageWindow?
+    private var tour: SettingsTour?
 
-    public convenience init(content: FlowContent, system: PermissionSystem = .macOS) {
-        self.init(content: content, system: system, guides: .running)
+    public convenience init(content: FlowContent, system: PermissionSystem? = nil) {
+        self.init(content: content, system: system ?? .macOS(networkHelper: content.networkHelper), guides: .running)
     }
 
     init(content: FlowContent, system: PermissionSystem, guides: Guides) {
@@ -25,6 +25,7 @@ public final class PermissionFlow {
         self.guides = guides
         states = Self.read(content.rows, from: system)
         watchWhileUnfinished()
+        comeBackAfterQuitting()
         notifications = Task { [weak self] in
             let changes = DistributedNotificationCenter.default().notifications(named: .init("com.apple.accessibility.api"))
             for await _ in changes.map({ _ in () }) {
@@ -41,7 +42,9 @@ public final class PermissionFlow {
 
     public var isComplete: Bool { content.rows.allSatisfy { states[$0.permission] == .allowed } }
 
-    public func isAllowed(_ permission: Permission) -> Bool { system.state(permission) == .allowed }
+    public func state(of permission: Permission) -> PermissionState { system.state(permission) }
+
+    public func isAllowed(_ permission: Permission) -> Bool { state(of: permission) == .allowed }
 
     public func show() {
         refresh()
@@ -60,14 +63,24 @@ public final class PermissionFlow {
     func allow(_ permission: Permission) {
         Task {
             let request = await system.request(permission)
-            guard request == .needsSystemSettings, !isAllowed(permission) else { return show() }
             refresh()
-            startTour(of: permission)
+            if request == .needsSystemSettings, !isAllowed(permission) {
+                startTour(of: permission)
+            } else if tour == nil {
+                show()
+            }
         }
+    }
+
+    private func comeBackAfterQuitting() {
+        guard UserDefaults.standard.bool(forKey: Self.isOnTour) else { return }
+        endTour()
+        Task { show() }
     }
 
     private func startTour(of permission: Permission) {
         endTour()
+        UserDefaults.standard.set(true, forKey: Self.isOnTour)
         tour = SettingsTour(
             guide: guides.guide(for: permission),
             content: content,
@@ -82,6 +95,7 @@ public final class PermissionFlow {
     private func endTour() {
         tour?.end()
         tour = nil
+        UserDefaults.standard.removeObject(forKey: Self.isOnTour)
     }
 
     func refresh() {

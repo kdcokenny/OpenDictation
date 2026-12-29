@@ -1,5 +1,4 @@
 import ApplicationServices
-import AVFoundation
 
 @MainActor
 public struct PermissionSystem {
@@ -19,9 +18,17 @@ public struct PermissionSystem {
         self.request = request
     }
 
-    public static let macOS = PermissionSystem(state: currentState, request: ask)
+    public static let macOS = macOS(networkHelper: nil)
 
-    private static func currentState(of permission: Permission) -> PermissionState {
+    static func macOS(networkHelper: NetworkHelper?) -> PermissionSystem {
+        let localNetwork = LocalNetwork(helper: networkHelper)
+        return PermissionSystem(
+            state: { currentState(of: $0, localNetwork) },
+            request: { await ask(for: $0, localNetwork) }
+        )
+    }
+
+    private static func currentState(of permission: Permission, _ localNetwork: LocalNetwork) -> PermissionState {
         switch permission {
         case .control:
             controlState(
@@ -31,7 +38,11 @@ public struct PermissionSystem {
         case .screenRecording:
             ScreenCapture.isAllowed ? .allowed : .missing
         case .microphone:
-            AVCaptureDevice.authorizationStatus(for: .audio) == .authorized ? .allowed : .missing
+            state(after: Microphone.decision)
+        case .notifications:
+            state(after: Notifications.decision)
+        case .localNetwork:
+            state(after: localNetwork.decision)
         }
     }
 
@@ -40,7 +51,11 @@ public struct PermissionSystem {
         return isTrustedForAllApps == false ? .chosenAppsOnly : .allowed
     }
 
-    private static func ask(for permission: Permission) async -> Request {
+    private static func state(after decision: Decision) -> PermissionState {
+        decision == .allowed ? .allowed : .missing
+    }
+
+    private static func ask(for permission: Permission, _ localNetwork: LocalNetwork) async -> Request {
         switch permission {
         case .control:
             await Registration.forget(["Accessibility"] + (Guides.running.hasProtectionOverride ? ["AccessibilityPerTarget"] : []))
@@ -51,11 +66,19 @@ public struct PermissionSystem {
             if !Guides.running.hasProtectionOverride { CGRequestScreenCaptureAccess() }
             return .needsSystemSettings
         case .microphone:
-            guard AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined else {
-                return .needsSystemSettings
-            }
-            _ = await AVCaptureDevice.requestAccess(for: .audio)
-            return .answered
+            return await askOnce(Microphone.decision, dialog: Microphone.ask)
+        case .notifications:
+            return await askOnce(Notifications.decision, dialog: Notifications.ask)
+        case .localNetwork:
+            let request = await askOnce(localNetwork.decision) { localNetwork.ask() }
+            if request == .needsSystemSettings { await SettingsWindows.closeWithTheirOldList() }
+            return request
         }
+    }
+
+    static func askOnce(_ decision: Decision, dialog: () async -> Void) async -> Request {
+        guard decision == .undecided else { return .needsSystemSettings }
+        await dialog()
+        return .answered
     }
 }

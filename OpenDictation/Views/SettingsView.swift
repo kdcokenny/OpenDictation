@@ -29,6 +29,7 @@ struct SettingsView: View {
     @StateObject private var modelManager = ModelManager.shared
     @StateObject private var parakeetModels = ParakeetModelManager.shared
     @StateObject private var microphones = AudioInputDeviceManager.shared
+    @ObservedObject private var permissions = PermissionFlow.app
     @AppStorage("localSpeechEngine") private var localEngine = LocalSpeechEngine.whisper
     @AppStorage(DictationActivationMode.storageKey) private var activationMode = DictationActivationMode.toggle.rawValue
     @AppStorage(AudioInputDeviceManager.preferenceKey) private var inputDeviceUID = ""
@@ -61,10 +62,10 @@ struct SettingsView: View {
                 Button("Refresh Microphones") { microphones.refresh() }
                 LaunchAtLogin.Toggle("Launch at Login")
                 LabeledContent("Permissions") {
-                    if PermissionFlow.app.isComplete {
+                    if permissions.isComplete {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                     } else {
-                        Button("Allow…") { PermissionFlow.app.show() }
+                        Button("Allow…") { permissions.show() }
                     }
                 }
             }

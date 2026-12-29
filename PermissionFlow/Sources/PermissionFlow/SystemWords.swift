@@ -10,6 +10,7 @@ struct SystemWords {
 
     private static let tables = [
         "ExtensionKit/Extensions/SecurityPrivacyExtension.appex/Contents/Resources/Localizable.loctable",
+        "ExtensionKit/Extensions/NotificationsSettings.appex/Contents/Resources/Localizable.loctable",
         "Frameworks/LocalAuthentication.framework/Support/coreautha.bundle/Contents/Resources/UIAgent.loctable",
         "Frameworks/Security.framework/Versions/A/Resources/authorization.buttons.loctable"
     ]

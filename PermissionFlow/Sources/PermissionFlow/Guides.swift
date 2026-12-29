@@ -7,12 +7,7 @@ struct Guides {
     static let running = Guides(words: .running, version: ProcessInfo.processInfo.operatingSystemVersion)
 
     func guide(for permission: Permission) -> Guide {
-        Guide(
-            permission: permission,
-            title: title(of: permission),
-            page: page(of: permission),
-            steps: hasProtectionOverride ? stepsWithAddMenu(for: permission) : stepsWithSwitch(for: permission)
-        )
+        Guide(permission: permission, title: title(of: permission), page: page(of: permission), steps: steps(for: permission))
     }
 
     func title(of permission: Permission) -> String {
@@ -21,6 +16,8 @@ struct Guides {
         case .control: words[.init(key: "ACCESSIBILITY", english: "Accessibility")]
         case .screenRecording: words[.init(key: "SCREEN_CAPTURE", english: "Screen Recording")]
         case .microphone: words[.init(key: "MICROPHONE", english: "Microphone")]
+        case .notifications: words[.init(key: "Notifications", english: "Notifications")]
+        case .localNetwork: words[.init(key: "LOCAL_NETWORK", english: "Local Network")]
         }
     }
 
@@ -29,17 +26,25 @@ struct Guides {
     }
 
     private func page(of permission: Permission) -> URL {
-        let anchor = switch permission {
-        case .control: "Privacy_Accessibility"
-        case .screenRecording: "Privacy_ScreenCapture"
-        case .microphone: "Privacy_Microphone"
+        let privacy = "x-apple.systempreferences:com.apple.preference.security?"
+        let address = switch permission {
+        case .control: privacy + "Privacy_Accessibility"
+        case .screenRecording: privacy + "Privacy_ScreenCapture"
+        case .microphone: privacy + "Privacy_Microphone"
+        case .notifications: Notifications.settings
+        case .localNetwork: privacy + "Privacy"
         }
-        return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!
+        return URL(string: address)!
     }
 
-    private func stepsWithAddMenu(for permission: Permission) -> [Step] {
-        switch permission {
-        case .control:
+    private func steps(for permission: Permission) -> [Step] {
+        let turnOn = Step(.list, "Turn on ", .app)
+        let authenticate = Step(
+            .dialog, "Use ", .name("Touch ID"), ", or enter your password and click ", name("system.preferences", "Modify Settings")
+        )
+        let later = Step(.dialogOnceAllowed, "Click ", name("QUIT_LATER", "Later"), " to return to setup")
+        return switch permission {
+        case .control where hasProtectionOverride:
             [
                 Step(.list, "Click ", .name("+"), " below the app list"),
                 Step(.menu, "Choose ", .app, " under ", name("ACCESSIBILITY_ADD_MENU_RECENTLY_REQUESTED", "Recently Requested", keepsTogether: true)),
@@ -53,28 +58,19 @@ struct Guides {
                     ", enter your password and click ", name("system.preferences", "Modify Settings")
                 )
             ]
-        case .screenRecording:
+        case .screenRecording where hasProtectionOverride:
             [
                 Step(.list, "Click ", .name("+"), " below the \(words[.init(key: "SCREENANDAUDIOCAPTURE", english: "Screen & System Audio Recording")]) list"),
                 Step(.dialog, "If prompted, use ", .name("Touch ID"), " or enter your password"),
                 Step(.filePicker, "Drag ", .app, " into the file list"),
                 Step(.filePicker, "Click ", name("ADD", "Add")),
-                Step(.dialogOnceAllowed, "Click ", name("QUIT_LATER", "Later"), " to return to setup")
+                later
             ]
-        case .microphone:
-            [Step(.list, "Turn on ", .app)]
-        }
-    }
-
-    private func stepsWithSwitch(for permission: Permission) -> [Step] {
-        let turnOn = Step(.list, "Turn on ", .app)
-        let authenticate = Step(
-            .dialog, "Use ", .name("Touch ID"), ", or enter your password and click ", name("system.preferences", "Modify Settings")
-        )
-        return switch permission {
         case .control: [turnOn, authenticate]
-        case .screenRecording: [turnOn, authenticate, Step(.dialogOnceAllowed, "Click ", name("QUIT_LATER", "Later"), " to return to setup")]
-        case .microphone: [turnOn]
+        case .screenRecording: [turnOn, authenticate, later]
+        case .microphone: [turnOn, Step(.dialog, "Click ", name("QUIT_APP", "Quit & Reopen"))]
+        case .notifications: [Step(.list, "Turn on ", name("Allow notifications", "Allow notifications"))]
+        case .localNetwork: [Step(.list, "Click ", .name(title(of: .localNetwork)), " and turn on ", .app)]
         }
     }
 

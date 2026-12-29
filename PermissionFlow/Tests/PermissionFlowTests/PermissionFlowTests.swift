@@ -1,5 +1,7 @@
 import CoreGraphics
 import Foundation
+import PermissionFlowC
+import PermissionFlowHeader
 import Testing
 @testable import PermissionFlow
 
@@ -10,6 +12,134 @@ import Testing
     ] as [(Bool, Bool?, PermissionState)])
     @MainActor func oneAllowedAppIsNotAllApps(isTrusted: Bool, forAllApps: Bool?, expected: PermissionState) {
         #expect(PermissionSystem.controlState(isTrusted: isTrusted, isTrustedForAllApps: forAllApps) == expected)
+    }
+}
+
+@Suite @MainActor struct Dialogs {
+    private func ask(_ decision: Decision) async -> (request: PermissionSystem.Request, dialogs: Int) {
+        var dialogs = 0
+        let request = await PermissionSystem.askOnce(decision) { dialogs += 1 }
+        return (request, dialogs)
+    }
+
+    @Test func macOSAsksFirst() async {
+        #expect(await ask(.undecided) == (.answered, 1))
+    }
+
+    @Test func afterANoOnlySystemSettingsHelp() async {
+        #expect(await ask(.denied) == (.needsSystemSettings, 0))
+    }
+}
+
+class ArchiveEntry: NSObject, NSCoding {
+    let fields: [String: Any]
+
+    init(_ fields: [String: Any]) { self.fields = fields }
+    required init?(coder: NSCoder) { nil }
+
+    func encode(with coder: NSCoder) {
+        for (key, value) in fields {
+            if let flag = value as? Bool { coder.encode(flag, forKey: key) } else { coder.encode(value, forKey: key) }
+        }
+    }
+}
+
+final class ConfigurationEntry: ArchiveEntry {}
+final class PathControllerEntry: ArchiveEntry {}
+final class RuleEntry: ArchiveEntry {}
+
+@Suite struct LocalNetworkFile {
+    private let user = UUID()
+
+    private func archive(_ rules: [(identifier: String, path: String?, isDecided: Bool, isDenied: Bool)], of owner: UUID) -> Data {
+        let archiver = NSKeyedArchiver(requiringSecureCoding: false)
+        archiver.setClassName("NEConfiguration", for: ConfigurationEntry.self)
+        archiver.setClassName("NEPathController", for: PathControllerEntry.self)
+        archiver.setClassName("NEPathRule", for: RuleEntry.self)
+        let rules = rules.map { rule in
+            var fields: [String: Any] = [
+                "SigningIdentifier": rule.identifier, "MulticastPreferenceSet": rule.isDecided, "DenyMulticast": rule.isDenied
+            ]
+            fields["Path"] = rule.path
+            return RuleEntry(fields)
+        }
+        archiver.encode(1, forKey: "Version")
+        archiver.encode(
+            ConfigurationEntry(["Name": "com.apple.preferences.networkprivacy-\(owner.uuidString)", "PathController": PathControllerEntry(["Rules": rules])]),
+            forKey: UUID().uuidString
+        )
+        return archiver.encodedData
+    }
+
+    @Test func knowsWhatThisUserDecided() throws {
+        let data = archive([("new", nil, false, true), ("no", nil, true, true), ("yes", nil, true, false)], of: user)
+        let rules = try #require(LocalNetworkRules(archive: data, user: user))
+        let programs = ["new", "no", "yes", "never seen"].map { SignedProgram(identifier: $0, path: "/Applications/\($0).app") }
+        #expect(programs.map(rules.decision) == [.undecided, .denied, .allowed, .undecided])
+    }
+
+    @Test func aHelperHasItsOwnDecision() throws {
+        let data = archive([
+            ("app", nil, true, false), ("helper", "/helper", true, true), ("helper", "/old/helper", true, false),
+            ("shared", nil, false, true), ("shared", "/shared", true, false)
+        ], of: user)
+        let rules = try #require(LocalNetworkRules(archive: data, user: user))
+        let programs = [("app", "/App.app"), ("helper", "/helper"), ("helper", "/new/helper"), ("shared", "/shared")]
+            .map { SignedProgram(identifier: $0.0, path: $0.1) }
+        #expect(programs.map(rules.decision) == [.allowed, .denied, .undecided, .undecided])
+    }
+
+    @Test func knowsProgramsByTheirSignature() {
+        #expect(SignedProgram(at: URL(filePath: "/usr/bin/true"))?.identifier == "com.apple.true")
+        #expect(SignedProgram(at: URL(filePath: "/System/Applications/Calculator.app"))?.identifier == "com.apple.calculator")
+        #expect(SignedProgram(at: URL(filePath: "/nowhere")) == nil)
+    }
+
+    @Test func thePanelNamesTheProgramInTheList() {
+        let content = { (helper: String) in
+            FlowContent(
+                appName: "App", subtitle: "", rows: [], networkHelper: NetworkHelper(program: URL(filePath: helper), ask: {}),
+                disclosure: "", learnMore: URL(string: "https://example.com")!
+            )
+        }
+        #expect(content("/usr/local/bin/app-agent").nameInSystemSettings(for: .localNetwork) == "app-agent")
+        #expect(content("/Library/App Agent.app").nameInSystemSettings(for: .localNetwork) == "App Agent")
+        #expect(content("/usr/local/bin/app-agent").nameInSystemSettings(for: .microphone) == "App")
+    }
+
+    @Test func saysNothingAboutOtherUsersAndOtherFiles() {
+        #expect(LocalNetworkRules(archive: archive([("yes", nil, true, false)], of: UUID()), user: user) == nil)
+        #expect(LocalNetworkRules(archive: Data("something else".utf8), user: user) == nil)
+    }
+}
+
+@Suite(.serialized) struct CInterface {
+    private func prepare(_ content: String) -> String? {
+        permission_flow_prepare(content, nil, nil).map { message in
+            defer { free(message) }
+            return String(cString: message)
+        }
+    }
+
+    private func content(rows: String) -> String {
+        #"{"subtitle": "", "rows": [\#(rows)], "disclosure": "", "learnMore": "https://example.com"}"#
+    }
+
+    @Test func saysWhatIsWrongWithTheContent() {
+        #expect(prepare(content(rows: #"{"permission": "camera", "purpose": ""}"#))?.contains("camera") == true)
+        #expect(prepare("{}")?.contains("subtitle") == true)
+    }
+
+    @Test func knowsTheStateOfARow() {
+        #expect(prepare(content(rows: #"{"permission": "microphone", "purpose": ""}"#)) == nil)
+        #expect(permission_flow_state("camera") == PERMISSION_FLOW_UNKNOWN.rawValue)
+        #expect((PERMISSION_FLOW_MISSING.rawValue...PERMISSION_FLOW_ALLOWED.rawValue).contains(permission_flow_state("microphone")))
+    }
+
+    @Test func aHelperThatWasNeverAskedIsMissing() {
+        permission_flow_use_network_helper("/usr/bin/true", { _ in }, nil)
+        #expect(prepare(content(rows: #"{"permission": "localNetwork", "purpose": ""}"#)) == nil)
+        #expect(permission_flow_state("localNetwork") == PERMISSION_FLOW_MISSING.rawValue)
     }
 }
 
@@ -30,12 +160,21 @@ import Testing
         #expect(guides(27, 0).title(of: .control) == "Device Control and Data Access")
     }
 
+    @Test(arguments: [(Permission.microphone, 2), (.notifications, 1), (.localNetwork, 1)])
+    func aPermissionWithItsOwnDialogHasOneGuide(permission: Permission, steps: Int) {
+        #expect(guides(26, 6).guide(for: permission).steps.count == steps)
+        #expect(guides(27, 3).guide(for: permission).steps == guides(26, 6).guide(for: permission).steps)
+    }
+
     @Test func buttonsHaveTheNamesOfTheRunningSystem() {
         let german = guides(27, 3, words: ["QUIT_LATER": "Später"])
         #expect(german.guide(for: .screenRecording).steps.last?.parts.contains(.name("Später")) == true)
     }
 
-    @Test(arguments: [("QUIT_LATER", "Later"), ("ADD", "Add"), ("USE_PASSWORD", "Use Password…"), ("system.preferences", "Modify Settings")])
+    @Test(arguments: [
+        ("QUIT_LATER", "Later"), ("ADD", "Add"), ("QUIT_APP", "Quit & Reopen"), ("USE_PASSWORD", "Use Password…"), ("system.preferences", "Modify Settings"),
+        ("Allow notifications", "Allow notifications"), ("LOCAL_NETWORK", "Local Network")
+    ])
     func thisMacKnowsTheButtonsInGerman(key: String, english: String) {
         #expect(SystemWords(preferredLanguages: ["en"])[.init(key: key, english: "")] == english)
         #expect(![english, ""].contains(SystemWords(preferredLanguages: ["de"])[.init(key: key, english: "")]))
