@@ -44,23 +44,22 @@ that identity, so with it an update keeps the permissions the user already grant
 instead of asking for them again. It is not notarized, so Gatekeeper still warns the
 first time the app is opened.
 
-Generate the certificate and the commands to store it:
+On a Mac, generate the certificate into a new directory outside the repository, then store
+it as two repository secrets:
 
 ```bash
-scripts/make-signing-certificate.sh
+scripts/make-signing-certificate.sh ~/OpenDictation-signing
+base64 < ~/OpenDictation-signing/certificate.p12 | gh secret set SELF_SIGNED_CERTIFICATE_P12
+gh secret set SELF_SIGNED_CERTIFICATE_PASSWORD < ~/OpenDictation-signing/password
 ```
 
-This writes a `.p12` and prints the two secrets to set:
+The workflow uses this identity only when no Developer ID is configured, and treats the
+two secrets as all or nothing.
 
-- `SELF_SIGNED_CERTIFICATE_P12`: base64-encoded certificate and private key
-- `SELF_SIGNED_CERTIFICATE_PASSWORD`: password for that P12
-
-The certificate's common name must be `OpenDictation`; the script sets it. The
-workflow uses this identity only when no Developer ID is configured, and treats the
-pair as all or nothing. Whoever holds the P12 and password can sign an app that
-inherits the app's permissions on every user's Mac. If they are lost the identity
-cannot be recreated, and every user grants permissions once more at the next update.
-Keep them somewhere only the maintainer controls; do not commit them.
+Keep the directory somewhere only the maintainer controls. GitHub never shows a secret
+again, so it is the only copy that can be moved elsewhere. Whoever holds it can sign an app
+that inherits the app's permissions on every user's Mac. If it is lost the identity cannot be
+recreated, and every user grants permissions once more at the next update.
 
 ## Publish a version
 

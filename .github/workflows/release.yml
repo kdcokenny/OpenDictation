@@ -214,6 +214,7 @@ jobs:
 
           printf '%s' "$SELF_SIGNED_CERTIFICATE_P12" | base64 -D > "$certificate_path"
           security create-keychain -p "$keychain_password" "$keychain_path"
+          echo "keychain_path=$keychain_path" >> "$GITHUB_ENV"
           security set-keychain-settings -lut 21600 "$keychain_path"
           security unlock-keychain -p "$keychain_password" "$keychain_path"
           security import "$certificate_path" \
@@ -236,7 +237,6 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 
           rm -f "$certificate_path"
-          echo "keychain_path=$keychain_path" >> "$GITHUB_ENV"
 
       - name: Apply ad hoc signature
         if: steps.developer-id.outputs.enabled == 'false' && steps.self-signed.outputs.enabled != 'true'
