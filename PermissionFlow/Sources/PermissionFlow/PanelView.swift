@@ -8,6 +8,7 @@ struct PanelView: View {
     let appURL: URL
     let currentStep: Int
     let back: () -> Void
+    var dropped: () -> Void = {}
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,7 +29,8 @@ struct PanelView: View {
                         step: guide.steps[index],
                         appName: appName,
                         appURL: appURL,
-                        isCurrent: index == currentStep
+                        isCurrent: index == currentStep,
+                        dropped: dropped
                     )
                 }
             }
@@ -47,6 +49,7 @@ private struct StepView: View {
     let appName: String
     let appURL: URL
     let isCurrent: Bool
+    let dropped: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -63,8 +66,9 @@ private struct StepView: View {
         }
         .padding(8)
         .background(isCurrent ? Look.blue.opacity(0.125) : .clear, in: .rect(cornerRadius: 10))
-        .contentShape(.rect)
-        .modifier(DraggableApp(url: step.moment == .filePicker && step.parts.contains(.app) ? appURL : nil))
+        .overlay {
+            if step.moment == .filePicker, step.parts.contains(.app) { AppDragSource(app: appURL, dropped: dropped) }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
@@ -80,19 +84,5 @@ private struct StepView: View {
             run.foregroundColor = Look.ink(opacity)
             line += run
         })
-    }
-}
-
-private struct DraggableApp: ViewModifier {
-    let url: URL?
-
-    func body(content: Content) -> some View {
-        if let url {
-            content.onDrag { NSItemProvider(object: url as NSURL) } preview: {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 64, height: 64)
-            }
-        } else {
-            content
-        }
     }
 }

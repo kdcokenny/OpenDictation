@@ -21,7 +21,7 @@ extension FlowContent {
         return FlowContent(
             subtitle: "Allow both in System Settings to dictate anywhere on your Mac.",
             rows: [
-                Row(.control, purpose: "Let \(name) paste at your cursor and cancel with Escape."),
+                Row(.control, purpose: "Let \(name) paste text and cancel on Escape."),
                 Row(.microphone, purpose: "Let \(name) hear you while you dictate.")
             ],
             disclosure: "\(name) turns speech into text on this Mac. With a cloud service, your audio goes to the one you choose.",

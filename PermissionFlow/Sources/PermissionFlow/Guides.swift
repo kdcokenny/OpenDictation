@@ -24,7 +24,7 @@ struct Guides {
         }
     }
 
-    private var hasProtectionOverride: Bool {
+    var hasProtectionOverride: Bool {
         (version.majorVersion, version.minorVersion) >= (27, 3)
     }
 
@@ -49,17 +49,17 @@ struct Guides {
                     name("ACCESSIBILITY_BYPASS_ALLOW", "Allow System & App Protection Override")
                 ),
                 Step(
-                    .authentication, "Use ", .name("Touch ID"), ", or click ", .name("Use Password…"),
+                    .dialog, "Use ", .name("Touch ID"), ", or click ", .name("Use Password…"),
                     ", enter your password and click ", .name("Modify Settings")
                 )
             ]
         case .screenRecording:
             [
                 Step(.list, "Click ", .name("+"), " below the \(words[.init(key: "SCREENANDAUDIOCAPTURE", english: "Screen & System Audio Recording")]) list"),
-                Step(.authentication, "If prompted, use ", .name("Touch ID"), " or enter your password"),
+                Step(.dialog, "If prompted, use ", .name("Touch ID"), " or enter your password"),
                 Step(.filePicker, "Drag ", .app, " into the file list"),
                 Step(.filePicker, "Click ", .name("Add")),
-                Step(.dialog, "Click ", name("QUIT_LATER", "Later"), " to return to setup")
+                Step(.dialogOnceAllowed, "Click ", name("QUIT_LATER", "Later"), " to return to setup")
             ]
         case .microphone:
             [Step(.list, "Turn on ", .app)]
@@ -69,11 +69,11 @@ struct Guides {
     private func stepsWithSwitch(for permission: Permission) -> [Step] {
         let turnOn = Step(.list, "Turn on ", .app)
         let authenticate = Step(
-            .authentication, "Use ", .name("Touch ID"), ", or enter your password and click ", .name("Modify Settings")
+            .dialog, "Use ", .name("Touch ID"), ", or enter your password and click ", .name("Modify Settings")
         )
         return switch permission {
         case .control: [turnOn, authenticate]
-        case .screenRecording: [turnOn, authenticate, Step(.dialog, "Click ", name("QUIT_LATER", "Later"), " to return to setup")]
+        case .screenRecording: [turnOn, authenticate, Step(.dialogOnceAllowed, "Click ", name("QUIT_LATER", "Later"), " to return to setup")]
         case .microphone: [turnOn]
         }
     }

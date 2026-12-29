@@ -1,46 +1,88 @@
+import CoreGraphics
+import Foundation
+
+enum Scene: Hashable {
+    case list
+    case menu
+    case dialog(stack: [Int], height: Int, isAllowed: Bool)
+    case filePicker(window: Int)
+
+    var moment: Step.Moment {
+        switch self {
+        case .list: .list
+        case .menu: .menu
+        case .dialog(_, _, let isAllowed): isAllowed ? .dialogOnceAllowed : .dialog
+        case .filePicker: .filePicker
+        }
+    }
+
+    var bottomDialog: Int? {
+        guard case .dialog(let stack, _, _) = self else { return nil }
+        return stack.last
+    }
+}
+
 struct StepProgress: Equatable {
+    static let timeToSettle = 0.1
+    static let timeToSettleOnTheList = 0.6
+
     let steps: [Step]
     private(set) var current = 0
-    private(set) var hasReachedEnd = false
-    private var scene = Scene(moment: .list, window: nil)
+    private var scene = Scene.list
+    private var arriving: Arrival?
+    private var stepOfScene: [Scene: Int] = [:]
+    private var guidedDialog: Int?
+    private var isOnDetour = false
 
     init(steps: [Step]) {
         self.steps = steps
     }
 
-    mutating func observe(_ settings: SettingsWindows) {
-        guard settings.scene != scene else { return }
-        let isAnotherDialog = settings.scene.moment == scene.moment
-        scene = settings.scene
-        if scene.moment == .list {
-            current = steps.firstIndex { $0.moment == .list } ?? current
-        } else if let next = steps.indices.first(where: {
-            (isAnotherDialog ? $0 > current : $0 >= current) && steps[$0].moment == scene.moment
-        }) {
-            current = next
-            hasReachedEnd = next == steps.indices.last
+    var isAtTheEnd: Bool { current == steps.indices.last }
+    var isAbandoned: Bool { isOnDetour && scene == .list }
+
+    mutating func observe(_ next: Scene, at time: Date = .now) {
+        guard next != scene else { return arriving = nil }
+        let since = arriving?.scene == next ? arriving?.since ?? time : time
+        arriving = Arrival(scene: next, since: since)
+        guard time.timeIntervalSince(since) >= (next == .list ? Self.timeToSettleOnTheList : Self.timeToSettle) else { return }
+        arriving = nil
+        scene = next
+        enter(next)
+    }
+
+    mutating func dropped() {
+        guard steps[current].moment == .filePicker, let next = step(after: current, at: .filePicker) else { return }
+        current = next
+        stepOfScene[scene] = next
+    }
+
+    private mutating func enter(_ scene: Scene) {
+        if scene == .list {
+            current = 0
+            stepOfScene = [:]
+            guidedDialog = nil
+        } else if isDetour(scene) {
+            isOnDetour = true
+        } else if let step = stepOfScene[scene] ?? step(after: current, at: scene.moment) {
+            current = step
+            stepOfScene[scene] = step
+            guidedDialog = scene.bottomDialog
+            isOnDetour = false
         }
     }
-}
 
-struct Scene: Equatable {
-    let moment: Step.Moment
-    let window: Int?
-}
+    private func isDetour(_ scene: Scene) -> Bool {
+        guard scene.moment == .dialog, let guidedDialog else { return false }
+        return scene.bottomDialog != guidedDialog
+    }
 
-extension SettingsWindows {
-    private static let popUpMenuLayer = 101
-    private static let authenticators: Set<String> = [
-        "com.apple.SecurityAgent", "com.apple.LocalAuthentication.UIAgent", "com.apple.LocalAuthenticationRemoteService"
-    ]
-    private static let filePicker = "com.apple.appkit.xpc.openAndSavePanelService"
+    private func step(after step: Int, at moment: Step.Moment) -> Int? {
+        steps.indices.first { $0 > step && steps[$0].moment == moment }
+    }
 
-    var scene: Scene {
-        if others.contains(where: { Self.authenticators.contains($0.owner) }) { return Scene(moment: .authentication, window: nil) }
-        if others.contains(where: { $0.owner == Self.filePicker }) { return Scene(moment: .filePicker, window: nil) }
-        let settings = others.filter { $0.owner == Self.settingsBundleID && page.intersects($0.frame) }
-        if settings.contains(where: { $0.layer == Self.popUpMenuLayer }) { return Scene(moment: .menu, window: nil) }
-        guard let dialog = settings.first(where: { $0.layer == 0 }) else { return Scene(moment: .list, window: nil) }
-        return Scene(moment: .dialog, window: dialog.number)
+    private struct Arrival: Equatable {
+        let scene: Scene
+        let since: Date
     }
 }

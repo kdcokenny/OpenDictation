@@ -1,14 +1,10 @@
 import ApplicationServices
 
 enum AllAppsTrust {
-    static func options(prompting: Bool) -> CFDictionary? {
-        target.map { [$0.key: $0.value, "AXTrustedCheckOptionPrompt": prompting] as CFDictionary }
-    }
-
-    private static var target: (key: String, value: String)? {
+    static var options: CFDictionary? {
         guard let key = constant(named: "kAXTrustedCheckOptionTargetBundleIdentifier"),
               let value = constant(named: "kAXTrustedCheckTargetAllApplications") else { return nil }
-        return (key, value)
+        return [key: value] as CFDictionary
     }
 
     private static func constant(named name: String) -> String? {

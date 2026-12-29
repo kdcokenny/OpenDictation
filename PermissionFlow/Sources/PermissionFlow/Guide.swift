@@ -20,8 +20,8 @@ struct Step: Equatable {
         case list
         case menu
         case dialog
+        case dialogOnceAllowed
         case filePicker
-        case authentication
     }
 
     let moment: Moment

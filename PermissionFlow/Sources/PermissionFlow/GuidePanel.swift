@@ -1,9 +1,11 @@
 import AppKit
 
 final class GuidePanel: NSPanel {
+    private var target: CGRect?
+
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        level = .floating
+        level = NSWindow.Level(NSWindow.Level.modalPanel.rawValue + 1)
         isOpaque = false
         backgroundColor = .clear
         hidesOnDeactivate = false
@@ -14,7 +16,9 @@ final class GuidePanel: NSPanel {
 
     override var canBecomeKey: Bool { false }
 
-    func stand(at target: CGRect) {
+    func stand(at target: CGRect, glides: Bool) {
+        guard !isVisible || target != self.target else { return }
+        self.target = target
         if !isVisible {
             setFrame(target.offsetBy(dx: -24, dy: 0), display: true)
             orderFrontRegardless()
@@ -22,7 +26,9 @@ final class GuidePanel: NSPanel {
                 $0.setFrame(target, display: true)
                 $0.alphaValue = 1
             }
-        } else if frame != target, alphaValue == 1 {
+        } else if glides {
+            move(duration: 0.35) { $0.setFrame(target, display: true) }
+        } else {
             setFrame(target, display: true)
         }
     }

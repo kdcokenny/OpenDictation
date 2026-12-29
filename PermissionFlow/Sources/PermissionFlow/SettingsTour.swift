@@ -12,6 +12,7 @@ final class SettingsTour {
     @ObservationIgnored private var allowedSince: Date?
     @ObservationIgnored private let panel = GuidePanel()
     @ObservationIgnored private var following: Task<Void, Never>?
+    @ObservationIgnored private var lastPage: CGRect?
 
     init(guide: Guide, content: FlowContent, isAllowed: @escaping () -> Bool, comeBack: @escaping () -> Void) {
         self.guide = guide
@@ -36,25 +37,35 @@ final class SettingsTour {
 
     private func follow() {
         let settings = SettingsWindows.onScreen()
-        if isFinished(settings) { return comeBack() }
+        let isAllowed = isAllowed()
+        if isFinished(settings, isAllowed: isAllowed) { return comeBack() }
         guard let settings, let desktop = Desktop(containing: settings.page) else { return panel.leave() }
-        progress.observe(settings)
+        progress.observe(settings.scene(isAllowed: isAllowed))
+        if progress.isAbandoned { return comeBack() }
+        let isStill = settings.page == lastPage
+        lastPage = settings.page
+        guard isStill || panel.isVisible else { return }
         let size = panel.contentView?.fittingSize ?? .zero
-        panel.stand(at: desktop.cocoa(PanelPlacement.frame(panel: size, beside: settings.page, in: desktop.visible)))
+        let place = PanelPlacement.frame(panel: size, beside: settings.occupied, in: desktop.visible)
+        panel.stand(at: desktop.cocoa(place), glides: isStill)
+    }
+
+    fileprivate func dropped() {
+        progress.dropped()
     }
 }
 
 private extension SettingsTour {
     static let timeForAnotherDialog = 1.5
 
-    func isFinished(_ settings: SettingsWindows?) -> Bool {
-        guard isAllowed(), settings?.scene.moment ?? .list == .list else {
+    func isFinished(_ settings: SettingsWindows?, isAllowed: Bool) -> Bool {
+        guard isAllowed, settings?.scene(isAllowed: true) ?? .list == .list else {
             allowedSince = nil
             return false
         }
         let since = allowedSince ?? .now
         allowedSince = since
-        let isDialogDue = settings != nil && guide.steps.last?.moment == .dialog && !progress.hasReachedEnd
+        let isDialogDue = settings != nil && guide.steps.last?.moment == .dialogOnceAllowed && !progress.isAtTheEnd
         return !isDialogDue || since.timeIntervalSinceNow < -Self.timeForAnotherDialog
     }
 }
@@ -68,7 +79,8 @@ private struct LivePanel: View {
             appName: tour.content.appName,
             appURL: tour.content.appURL,
             currentStep: tour.progress.current,
-            back: tour.comeBack
+            back: tour.comeBack,
+            dropped: tour.dropped
         )
         .background(.ultraThickMaterial, in: .rect(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Look.ink(0.12), lineWidth: 1) }

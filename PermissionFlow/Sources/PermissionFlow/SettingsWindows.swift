@@ -9,32 +9,49 @@ struct SettingsWindows: Equatable {
     }
 
     static let settingsBundleID = "com.apple.systempreferences"
+    private static let owners: Set = [
+        settingsBundleID, "com.apple.settings.PrivacySecurity.extension", "com.apple.SecurityAgent",
+        "com.apple.LocalAuthentication.UIAgent", "com.apple.LocalAuthenticationRemoteService"
+    ]
+    private static let menuLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
+    private static let filePickerLayer = Int(CGWindowLevelForKey(.modalPanelWindow))
 
     let page: CGRect
-    let others: [Window]
+    private let above: [Window]
 
-    init?(windows: [Window], settingsOwner: String) {
-        let pages = windows.filter { $0.owner == settingsOwner && $0.layer == 0 }
-        guard let page = pages.max(by: { $0.frame.height * $0.frame.width < $1.frame.height * $1.frame.width }) else { return nil }
+    init?(windows: [Window]) {
+        let family = windows.filter { Self.owners.contains($0.owner) }
+        guard let page = family.last(where: { $0.owner == Self.settingsBundleID && $0.layer == 0 }) else { return nil }
         self.page = page.frame
-        others = windows.filter { $0 != page }
+        above = family.filter { $0 != page && $0.frame.intersects(page.frame) }
+    }
+
+    var occupied: CGRect {
+        guard let front = above.first, front.layer != Self.menuLayer else { return page }
+        let both = page.union(front.frame)
+        return CGRect(x: both.minX, y: page.minY, width: both.width, height: page.height)
+    }
+
+    func scene(isAllowed: Bool) -> Scene {
+        switch above.first {
+        case nil: .list
+        case let front? where front.layer == Self.menuLayer: .menu
+        case let front? where front.layer == Self.filePickerLayer: .filePicker(window: front.number)
+        case let front?: .dialog(stack: above.map(\.number), height: Int(front.frame.height), isAllowed: isAllowed)
+        }
     }
 
     @MainActor static func onScreen() -> SettingsWindows? {
-        guard let settings = NSRunningApplication.runningApplications(withBundleIdentifier: settingsBundleID).first,
-              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[CFString: Any]] else { return nil }
-        let windows = list.compactMap { entry -> Window? in
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[CFString: Any]] else { return nil }
+        return SettingsWindows(windows: list.compactMap { entry in
             guard let number = entry[kCGWindowNumber] as? Int,
                   let processID = entry[kCGWindowOwnerPID] as? pid_t,
+                  let owner = NSRunningApplication(processIdentifier: processID)?.bundleIdentifier,
                   let layer = entry[kCGWindowLayer] as? Int,
                   let bounds = entry[kCGWindowBounds] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
-            let owner = processID == settings.processIdentifier
-                ? settingsBundleID
-                : NSRunningApplication(processIdentifier: processID)?.bundleIdentifier ?? entry[kCGWindowOwnerName] as? String ?? ""
             return Window(number: number, owner: owner, layer: layer, frame: frame)
-        }
-        return SettingsWindows(windows: windows, settingsOwner: settingsBundleID)
+        })
     }
 }

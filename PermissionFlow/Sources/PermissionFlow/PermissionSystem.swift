@@ -26,7 +26,7 @@ public struct PermissionSystem {
         case .control:
             controlState(
                 isTrusted: AXIsProcessTrusted(),
-                isTrustedForAllApps: AllAppsTrust.options(prompting: false).map { AXIsProcessTrustedWithOptions($0) }
+                isTrustedForAllApps: AllAppsTrust.options.map { AXIsProcessTrustedWithOptions($0) }
             )
         case .screenRecording:
             ScreenCapture.isAllowed ? .allowed : .missing
@@ -43,12 +43,12 @@ public struct PermissionSystem {
     private static func ask(for permission: Permission) async -> Request {
         switch permission {
         case .control:
-            await Registration.forget("Accessibility")
-            _ = AXIsProcessTrustedWithOptions(AllAppsTrust.options(prompting: true))
+            await Registration.forget(["Accessibility"] + (Guides.running.hasProtectionOverride ? ["AccessibilityPerTarget"] : []))
+            await FreshProcess.isTrusted()
             return .needsSystemSettings
         case .screenRecording:
-            await Registration.forget("ScreenCapture")
-            ScreenCapture.ask()
+            await Registration.forget(["ScreenCapture"])
+            if !Guides.running.hasProtectionOverride { CGRequestScreenCaptureAccess() }
             return .needsSystemSettings
         case .microphone:
             guard AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined else {
