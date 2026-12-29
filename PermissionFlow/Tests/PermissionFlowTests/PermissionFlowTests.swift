@@ -34,6 +34,12 @@ import Testing
         let german = guides(27, 3, words: ["QUIT_LATER": "Später"])
         #expect(german.guide(for: .screenRecording).steps.last?.parts.contains(.name("Später")) == true)
     }
+
+    @Test(arguments: [("QUIT_LATER", "Later"), ("ADD", "Add"), ("USE_PASSWORD", "Use Password…"), ("system.preferences", "Modify Settings")])
+    func thisMacKnowsTheButtonsInGerman(key: String, english: String) {
+        #expect(SystemWords(preferredLanguages: ["en"])[.init(key: key, english: "")] == english)
+        #expect(![english, ""].contains(SystemWords(preferredLanguages: ["de"])[.init(key: key, english: "")]))
+    }
 }
 
 @Suite struct Progress {

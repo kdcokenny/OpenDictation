@@ -49,8 +49,8 @@ struct Guides {
                     name("ACCESSIBILITY_BYPASS_ALLOW", "Allow System & App Protection Override")
                 ),
                 Step(
-                    .dialog, "Use ", .name("Touch ID"), ", or click ", .name("Use Password…"),
-                    ", enter your password and click ", .name("Modify Settings")
+                    .dialog, "Use ", .name("Touch ID"), ", or click ", name("USE_PASSWORD", "Use Password…"),
+                    ", enter your password and click ", name("system.preferences", "Modify Settings")
                 )
             ]
         case .screenRecording:
@@ -58,7 +58,7 @@ struct Guides {
                 Step(.list, "Click ", .name("+"), " below the \(words[.init(key: "SCREENANDAUDIOCAPTURE", english: "Screen & System Audio Recording")]) list"),
                 Step(.dialog, "If prompted, use ", .name("Touch ID"), " or enter your password"),
                 Step(.filePicker, "Drag ", .app, " into the file list"),
-                Step(.filePicker, "Click ", .name("Add")),
+                Step(.filePicker, "Click ", name("ADD", "Add")),
                 Step(.dialogOnceAllowed, "Click ", name("QUIT_LATER", "Later"), " to return to setup")
             ]
         case .microphone:
@@ -69,7 +69,7 @@ struct Guides {
     private func stepsWithSwitch(for permission: Permission) -> [Step] {
         let turnOn = Step(.list, "Turn on ", .app)
         let authenticate = Step(
-            .dialog, "Use ", .name("Touch ID"), ", or enter your password and click ", .name("Modify Settings")
+            .dialog, "Use ", .name("Touch ID"), ", or enter your password and click ", name("system.preferences", "Modify Settings")
         )
         return switch permission {
         case .control: [turnOn, authenticate]
