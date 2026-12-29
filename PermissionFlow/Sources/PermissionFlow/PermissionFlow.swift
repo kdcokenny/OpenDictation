@@ -60,8 +60,8 @@ public final class PermissionFlow {
     func allow(_ permission: Permission) {
         Task {
             let request = await system.request(permission)
+            guard request == .needsSystemSettings, !isAllowed(permission) else { return show() }
             refresh()
-            guard request == .needsSystemSettings, !isAllowed(permission) else { return }
             startTour(of: permission)
         }
     }
