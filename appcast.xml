@@ -245,5 +245,13 @@
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <enclosure url="https://github.com/kdcokenny/OpenDictation/releases/download/v1.2.3/OpenDictation.dmg" sparkle:edSignature="Qe3j2ZqhAOkj683nv2tQOWdoFHJ0wzA5QerIRu6bT9ikmjKeNULeN9WNnVY/Kxu1aJYLLqBRoIcbocgB4yKYCQ==" length="88391719" type="application/octet-stream" />
     </item>
+    <item>
+      <title>Version 1.3.0</title>
+      <pubDate>Tue, 29 Dec 2026 11:03:54 +0000</pubDate>
+      <sparkle:version>39</sparkle:version>
+      <sparkle:shortVersionString>1.3.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/kdcokenny/OpenDictation/releases/download/v1.3.0/OpenDictation.dmg" sparkle:edSignature="SzVhu9muIg+x9f0hPRFKP1/FWb6Ku6tzv6+tCKocmVtF3/B+zaxvKm7jj9N7iQ1dBavD3Mff0VbwbI1ubjL2Dg==" length="88517982" type="application/octet-stream" />
+    </item>
   </channel>
 </rss>
