@@ -78,6 +78,7 @@ import Testing
         #expect(walk.see(for: 0.3) == 2)
         #expect(walk.see(Self.choice) == 3)
         #expect(walk.see(Self.dialog(88, y: 167, width: 540, height: 547), for: 0.05) == 3)
+        #expect(walk.see(Self.dialog(88, y: 182, width: 540, height: 585)) == 4)
         #expect(walk.see(Self.warnings) == 4)
         #expect(walk.see(Self.dialog(91, y: 246, width: 246, height: 364), Self.warnings, for: 0.05) == 4)
         #expect(walk.see(Self.password, Self.warnings) == 5)

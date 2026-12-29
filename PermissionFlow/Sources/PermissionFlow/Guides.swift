@@ -45,7 +45,7 @@ struct Guides {
                 Step(.menu, "Choose ", .app, " under ", name("ACCESSIBILITY_ADD_MENU_RECENTLY_REQUESTED", "Recently Requested", keepsTogether: true)),
                 Step(.dialog, "Click ", name("ACCESSIBILITY_ADD_BYPASS", "Override System Protections")),
                 Step(
-                    .dialog, "Read and click ", .name("OK"), " for each warning, then click ",
+                    .grownDialog, "Read and click ", .name("OK"), " for each warning, then click ",
                     name("ACCESSIBILITY_BYPASS_ALLOW", "Allow System & App Protection Override")
                 ),
                 Step(

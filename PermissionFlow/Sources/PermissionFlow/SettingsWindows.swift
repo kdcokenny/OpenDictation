@@ -33,12 +33,13 @@ struct SettingsWindows: Equatable {
     }
 
     func scene(isAllowed: Bool) -> Scene {
-        switch above.first {
-        case nil: .list
-        case let front? where front.layer == Self.menuLayer: .menu
-        case let front? where front.layer == Self.filePickerLayer: .filePicker(window: front.number)
-        case let front?: .dialog(stack: above.map(\.number), height: Int(front.frame.height), isAllowed: isAllowed)
+        guard let front = above.first else { return .list }
+        let moment: Step.Moment = switch front.layer {
+        case Self.menuLayer: .menu
+        case Self.filePickerLayer: .filePicker
+        default: isAllowed ? .dialogOnceAllowed : .dialog
         }
+        return Scene(moment: moment, windows: above.map(\.number), height: Int(front.frame.height))
     }
 
     @MainActor static func onScreen() -> SettingsWindows? {

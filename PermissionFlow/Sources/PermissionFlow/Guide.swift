@@ -20,6 +20,7 @@ struct Step: Equatable {
         case list
         case menu
         case dialog
+        case grownDialog
         case dialogOnceAllowed
         case filePicker
     }

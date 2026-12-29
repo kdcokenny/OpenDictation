@@ -1,36 +1,24 @@
-import CoreGraphics
 import Foundation
 
-enum Scene: Hashable {
-    case list
-    case menu
-    case dialog(stack: [Int], height: Int, isAllowed: Bool)
-    case filePicker(window: Int)
+struct Scene: Hashable {
+    static let list = Scene(moment: .list, windows: [], height: 0)
 
-    var moment: Step.Moment {
-        switch self {
-        case .list: .list
-        case .menu: .menu
-        case .dialog(_, _, let isAllowed): isAllowed ? .dialogOnceAllowed : .dialog
-        case .filePicker: .filePicker
-        }
-    }
-
-    var bottomDialog: Int? {
-        guard case .dialog(let stack, _, _) = self else { return nil }
-        return stack.last
-    }
+    let moment: Step.Moment
+    let windows: [Int]
+    let height: Int
 }
 
 struct StepProgress: Equatable {
     static let timeToSettle = 0.1
     static let timeToSettleOnTheList = 0.6
+    static let growthOfAnotherStep = 1.4
 
     let steps: [Step]
     private(set) var current = 0
     private var scene = Scene.list
     private var arriving: Arrival?
-    private var stepOfScene: [Scene: Int] = [:]
+    private var stepOfPlace: [Place: Int] = [:]
+    private var firstHeight: [[Int]: Int] = [:]
     private var guidedDialog: Int?
     private var isOnDetour = false
 
@@ -48,33 +36,43 @@ struct StepProgress: Equatable {
         guard time.timeIntervalSince(since) >= (next == .list ? Self.timeToSettleOnTheList : Self.timeToSettle) else { return }
         arriving = nil
         scene = next
-        enter(next)
+        if next == .list { startOver() } else { enter(place(of: next)) }
     }
 
     mutating func dropped() {
         guard steps[current].moment == .filePicker, let next = step(after: current, at: .filePicker) else { return }
         current = next
-        stepOfScene[scene] = next
+        stepOfPlace[place(of: scene)] = next
     }
 
-    private mutating func enter(_ scene: Scene) {
-        if scene == .list {
-            current = 0
-            stepOfScene = [:]
-            guidedDialog = nil
-        } else if isDetour(scene) {
+    private mutating func startOver() {
+        current = 0
+        stepOfPlace = [:]
+        firstHeight = [:]
+        guidedDialog = nil
+    }
+
+    private mutating func enter(_ place: Place) {
+        if isDetour(place) {
             isOnDetour = true
-        } else if let step = stepOfScene[scene] ?? step(after: current, at: scene.moment) {
+        } else if let step = stepOfPlace[place] ?? step(after: current, at: place.moment) {
             current = step
-            stepOfScene[scene] = step
-            guidedDialog = scene.bottomDialog
+            stepOfPlace[place] = step
+            guidedDialog = place.bottomDialog
             isOnDetour = false
         }
     }
 
-    private func isDetour(_ scene: Scene) -> Bool {
-        guard scene.moment == .dialog, let guidedDialog else { return false }
-        return scene.bottomDialog != guidedDialog
+    private mutating func place(of scene: Scene) -> Place {
+        let first = firstHeight[scene.windows] ?? scene.height
+        firstHeight[scene.windows] = first
+        let hasGrown = scene.moment == .dialog && Double(scene.height) >= Double(first) * Self.growthOfAnotherStep
+        return Place(moment: hasGrown ? .grownDialog : scene.moment, windows: scene.windows)
+    }
+
+    private func isDetour(_ place: Place) -> Bool {
+        guard place.moment != .dialogOnceAllowed, let guidedDialog, let bottomDialog = place.bottomDialog else { return false }
+        return bottomDialog != guidedDialog
     }
 
     private func step(after step: Int, at moment: Step.Moment) -> Int? {
@@ -84,5 +82,17 @@ struct StepProgress: Equatable {
     private struct Arrival: Equatable {
         let scene: Scene
         let since: Date
+    }
+
+    private struct Place: Hashable {
+        let moment: Step.Moment
+        let windows: [Int]
+
+        var bottomDialog: Int? {
+            switch moment {
+            case .dialog, .grownDialog, .dialogOnceAllowed: windows.last
+            case .list, .menu, .filePicker: nil
+            }
+        }
     }
 }
