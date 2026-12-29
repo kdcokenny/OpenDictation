@@ -2,17 +2,16 @@ import AppKit
 import SwiftUI
 
 @MainActor
-@Observable
-final class SettingsTour {
+final class SettingsTour: ObservableObject {
     let guide: Guide
     let content: FlowContent
     let comeBack: () -> Void
-    private(set) var progress: StepProgress
-    @ObservationIgnored private let isAllowed: () -> Bool
-    @ObservationIgnored private var allowedSince: Date?
-    @ObservationIgnored private let panel = GuidePanel()
-    @ObservationIgnored private var following: Task<Void, Never>?
-    @ObservationIgnored private var lastPage: CGRect?
+    @Published private(set) var progress: StepProgress
+    private let isAllowed: () -> Bool
+    private var allowedSince: Date?
+    private let panel = GuidePanel()
+    private var following: Task<Void, Never>?
+    private var lastPage: CGRect?
 
     init(guide: Guide, content: FlowContent, isAllowed: @escaping () -> Bool, comeBack: @escaping () -> Void) {
         self.guide = guide
@@ -71,7 +70,7 @@ private extension SettingsTour {
 }
 
 private struct LivePanel: View {
-    let tour: SettingsTour
+    @ObservedObject var tour: SettingsTour
 
     var body: some View {
         PanelView(

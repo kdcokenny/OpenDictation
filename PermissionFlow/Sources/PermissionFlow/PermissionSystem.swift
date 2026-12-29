@@ -1,5 +1,4 @@
 import ApplicationServices
-import AVFoundation
 
 @MainActor
 public struct PermissionSystem {
@@ -31,13 +30,21 @@ public struct PermissionSystem {
         case .screenRecording:
             ScreenCapture.isAllowed ? .allowed : .missing
         case .microphone:
-            AVCaptureDevice.authorizationStatus(for: .audio) == .authorized ? .allowed : .missing
+            state(after: Microphone.decision)
+        case .notifications:
+            state(after: Notifications.decision)
+        case .localNetwork:
+            state(after: LocalNetwork.decision)
         }
     }
 
     static func controlState(isTrusted: Bool, isTrustedForAllApps: Bool?) -> PermissionState {
         guard isTrusted else { return .missing }
         return isTrustedForAllApps == false ? .chosenAppsOnly : .allowed
+    }
+
+    private static func state(after decision: Decision) -> PermissionState {
+        decision == .allowed ? .allowed : .missing
     }
 
     private static func ask(for permission: Permission) async -> Request {
@@ -51,11 +58,19 @@ public struct PermissionSystem {
             if !Guides.running.hasProtectionOverride { CGRequestScreenCaptureAccess() }
             return .needsSystemSettings
         case .microphone:
-            guard AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined else {
-                return .needsSystemSettings
-            }
-            _ = await AVCaptureDevice.requestAccess(for: .audio)
-            return .answered
+            return await askOnce(Microphone.decision, dialog: Microphone.ask)
+        case .notifications:
+            return await askOnce(Notifications.decision, dialog: Notifications.ask)
+        case .localNetwork:
+            let request = await askOnce(LocalNetwork.decision) { LocalNetwork.ask() }
+            if request == .needsSystemSettings { await SettingsWindows.closeWithTheirOldList() }
+            return request
         }
+    }
+
+    static func askOnce(_ decision: Decision, dialog: () async -> Void) async -> Request {
+        guard decision == .undecided else { return .needsSystemSettings }
+        await dialog()
+        return .answered
     }
 }

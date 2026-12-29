@@ -1,7 +1,7 @@
 import AppKit
 
 public struct FlowContent {
-    public struct Row: Identifiable {
+    public struct Row: Identifiable, Decodable {
         public let permission: Permission
         public let purpose: String
         public var id: Permission { permission }
@@ -33,6 +33,20 @@ public struct FlowContent {
         self.rows = rows
         self.disclosure = disclosure
         self.learnMore = learnMore
+    }
+}
+
+extension FlowContent: Decodable {
+    private enum Key: CodingKey { case subtitle, rows, disclosure, learnMore }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: Key.self)
+        self.init(
+            subtitle: try values.decode(String.self, forKey: .subtitle),
+            rows: try values.decode([Row].self, forKey: .rows),
+            disclosure: try values.decode(String.self, forKey: .disclosure),
+            learnMore: try values.decode(URL.self, forKey: .learnMore)
+        )
     }
 }
 

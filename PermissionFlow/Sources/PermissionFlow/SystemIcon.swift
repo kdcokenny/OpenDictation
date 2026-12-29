@@ -17,6 +17,13 @@ enum SystemIcon {
             icon(ofApp: "Utilities/Screenshot.app")
         case .microphone:
             icon(ofFirstKnownType: ["com.apple.graphic-icon.microphone"])
+        case .notifications:
+            icon(ofFirstKnownType: ["com.apple.graphic-icon.notifications"])
+        case .localNetwork:
+            icon(ofFirstKnownType: [
+                "com.apple.settings.PrivacySecurity.extension.privacy-localnetwork",
+                "com.apple.graphic-icon.local-network",
+            ])
         }
     }
 

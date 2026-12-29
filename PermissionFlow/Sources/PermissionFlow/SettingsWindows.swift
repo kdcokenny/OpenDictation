@@ -15,6 +15,7 @@ struct SettingsWindows: Equatable {
     ]
     private static let menuLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
     private static let filePickerLayer = Int(CGWindowLevelForKey(.modalPanelWindow))
+    private static let timeToQuit = 3.0
 
     let page: CGRect
     private let above: [Window]
@@ -40,6 +41,15 @@ struct SettingsWindows: Equatable {
         default: isAllowed ? .dialogOnceAllowed : .dialog
         }
         return Scene(moment: moment, windows: above.map(\.number), height: Int(front.frame.height))
+    }
+
+    @MainActor static func closeWithTheirOldList() async {
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: settingsBundleID)
+        running.forEach { $0.terminate() }
+        let deadline = Date.now + timeToQuit
+        while !running.allSatisfy(\.isTerminated), .now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     @MainActor static func onScreen() -> SettingsWindows? {

@@ -39,7 +39,7 @@ struct PanelView: View {
         .foregroundStyle(Look.ink)
         .frame(width: Self.width)
         .fixedSize(horizontal: false, vertical: true)
-        .animation(.smooth(duration: 0.3), value: currentStep)
+        .animation(.spring(response: 0.3, dampingFraction: 1), value: currentStep)
     }
 }
 
