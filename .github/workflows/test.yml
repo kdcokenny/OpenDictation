@@ -11,6 +11,7 @@ on:
       - 'Makefile'
       - 'OpenDictation/**'
       - 'OpenDictationTests/**'
+      - 'PermissionFlow/**'
       - 'project.yml'
       - 'scripts/**'
   pull_request:
@@ -22,6 +23,7 @@ on:
       - 'Makefile'
       - 'OpenDictation/**'
       - 'OpenDictationTests/**'
+      - 'PermissionFlow/**'
       - 'project.yml'
       - 'scripts/**'
 

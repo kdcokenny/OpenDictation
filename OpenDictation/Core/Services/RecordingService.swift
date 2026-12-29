@@ -1,10 +1,8 @@
 import AudioToolbox
-import AVFoundation
 import Combine
 import os.log
 
 enum RecordingError: Error, LocalizedError {
-    case microphonePermissionDenied
     case inputDeviceUnavailable
     case alreadyRecording
     case setupFailed(Error)
@@ -12,8 +10,6 @@ enum RecordingError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .microphonePermissionDenied:
-            return "Microphone access required. Allow it in System Settings."
         case .inputDeviceUnavailable:
             return "The selected microphone is unavailable. Reconnect it or choose another microphone in Settings."
         case .alreadyRecording:
@@ -55,10 +51,6 @@ final class RecordingService: ObservableObject {
 
     /// Starts recording with the microphone saved in user preferences.
     func startRecording() throws {
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-            logger.error("Microphone permission denied")
-            throw RecordingError.microphonePermissionDenied
-        }
         guard recorder == nil else {
             throw RecordingError.alreadyRecording
         }

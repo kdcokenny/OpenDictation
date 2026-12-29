@@ -62,4 +62,8 @@ OpenDictation/
 ├── Models/           App data models
 ├── Resources/        Assets, sounds, DMG artwork, and bundled models
 └── Views/            SwiftUI and AppKit views
+
+PermissionFlow/       Permission page and the steps beside System Settings
 ```
+
+`PermissionFlow/` is a shared Swift package that is copied in unchanged. Open an issue instead of editing it here.

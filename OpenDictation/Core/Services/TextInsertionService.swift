@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import Carbon.HIToolbox
 import os.log
 
@@ -32,7 +31,7 @@ final class TextInsertionService {
     // MARK: - Lifecycle
     
     init(
-        isAccessibilityGranted: @escaping () -> Bool = { AXIsProcessTrusted() },
+        isAccessibilityGranted: @escaping () -> Bool,
         pasteSimulator: (() -> Bool)? = nil,
         clipboardRestoreDelay: Duration = .seconds(2)
     ) {
