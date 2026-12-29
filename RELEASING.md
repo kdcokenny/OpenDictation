@@ -36,6 +36,32 @@ base64 < DeveloperIDApplication.p12 | tr -d '\n'
 
 The workflow treats this set as all or nothing and fails if only some values are configured. When none are configured, it uses an ad hoc signature, skips notarization, and labels the GitHub release accordingly. That DMG is suitable for testing, but macOS will not treat it as an identified and notarized distribution.
 
+## Optional self-signed identity
+
+Without an Apple Developer account, a self-signed certificate still gives the app a
+stable identity. macOS ties permissions such as Accessibility and the microphone to
+that identity, so with it an update keeps the permissions the user already granted
+instead of asking for them again. It is not notarized, so Gatekeeper still warns the
+first time the app is opened.
+
+Generate the certificate and the commands to store it:
+
+```bash
+scripts/make-signing-certificate.sh
+```
+
+This writes a `.p12` and prints the two secrets to set:
+
+- `SELF_SIGNED_CERTIFICATE_P12`: base64-encoded certificate and private key
+- `SELF_SIGNED_CERTIFICATE_PASSWORD`: password for that P12
+
+The certificate's common name must be `OpenDictation`; the script sets it. The
+workflow uses this identity only when no Developer ID is configured, and treats the
+pair as all or nothing. Whoever holds the P12 and password can sign an app that
+inherits the app's permissions on every user's Mac. If they are lost the identity
+cannot be recreated, and every user grants permissions once more at the next update.
+Keep them somewhere only the maintainer controls; do not commit them.
+
 ## Publish a version
 
 Run the full local check, tag the commit on `main`, and push the tag:
