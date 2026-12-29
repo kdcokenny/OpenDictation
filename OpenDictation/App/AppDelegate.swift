@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Combine
 import KeyboardShortcuts
+import PermissionFlow
 import os.log
 
 @MainActor
@@ -23,9 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem?
     /// Menu line with the reason the latest dictation failed. Hidden otherwise.
     private let lastErrorItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let permissionsManager = PermissionsManager()
     private var notchPanel: NotchOverlayPanel?
-    private let textInsertionService = TextInsertionService()
+    private let textInsertionService = TextInsertionService(
+        isAccessibilityGranted: { PermissionFlow.app.isAllowed(.control) }
+    )
     private var dictationHistoryService: DictationHistoryService?
     private var audioFeedbackService: AudioFeedbackService?
     private let recordingService = RecordingService.shared
@@ -56,10 +58,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
-        // Begin the accessibility check before setup. The escape monitor subscribes
-        // to permission changes and starts as soon as the event tap can be created.
-        permissionsManager.checkAccessibilityOnLaunch()
-        
         setupStatusItem()
         setupServices()
         setupEscapeKeyMonitor()
@@ -77,6 +75,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         
         // Initialize updater (starts automatic update checks)
         _ = UpdateService.shared
+
+        PermissionFlow.app.showOncePerBuild()
     }
     
     func applicationWillTerminate(_ notification: Notification) {
@@ -134,8 +134,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func setupServices() {
         dictationHistoryService = DictationHistoryService.shared
         audioFeedbackService = AudioFeedbackService()
-        
-        permissionsManager.startObserving()
     }
     
     /// This monitor lives for the entire app lifetime and is separate from panel lifecycle.
@@ -158,20 +156,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             )
         }
         
-        permissionsManager.accessibilityDidUpdate
-            .sink { [weak self, weak monitor] in
-                guard let self, let monitor else { return }
+        PermissionFlow.app.onChange = Self.runEscapeKeyMonitorWhileAllowed
+        Self.runEscapeKeyMonitorWhileAllowed()
+    }
 
-                if self.permissionsManager.isAccessibilityGranted {
-                    monitor.start()
-                } else {
-                    monitor.stop()
-                }
-            }
-            .store(in: &cancellables)
-
-        if permissionsManager.isAccessibilityGranted {
-            monitor.start()
+    private static func runEscapeKeyMonitorWhileAllowed() {
+        if PermissionFlow.app.isAllowed(.control) {
+            EscapeKeyMonitor.shared.start()
+        } else {
+            EscapeKeyMonitor.shared.stop()
         }
     }
     
@@ -290,7 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     return
                 }
 
-                self.requestMicrophoneAndStartRecording(sessionID: sessionID)
+                self.startRecording(sessionID: sessionID)
             }
         }
 
@@ -464,7 +457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func stopOrCancelRecording(sessionID: UUID) {
         guard recordingSessionID == sessionID else {
-            // The key was released while microphone permission or startup was pending.
+            // The key was released while startup was pending.
             stateMachine.send(.escapePressed)
             return
         }
@@ -544,39 +537,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
     // MARK: - Recording Helpers
 
-    private func requestMicrophoneAndStartRecording(sessionID: UUID) {
-        if permissionsManager.isMicrophoneGranted {
-            startRecordingInternal(sessionID: sessionID)
+    private func startRecording(sessionID: UUID) {
+        guard PermissionFlow.app.isAllowed(.microphone) else {
+            stateMachine.send(.transcriptionFailed(sessionID: sessionID, error: "Microphone access required."))
+            PermissionFlow.app.show()
             return
         }
 
-        permissionsManager.requestMicrophoneIfNeeded { [weak self] granted in
-            guard let self,
-                  self.stateMachine.activeSessionID == sessionID,
-                  self.stateMachine.state == .recording,
-                  !self.stateMachine.isStopRequested else { return }
-
-            guard granted else {
-                self.logger.warning("Microphone permission denied")
-                self.stateMachine.send(.transcriptionFailed(
-                    sessionID: sessionID,
-                    error: "Microphone access required. Please enable in System Settings."
-                ))
-                return
-            }
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                guard let self,
-                      self.stateMachine.activeSessionID == sessionID,
-                      self.stateMachine.state == .recording,
-                      !self.stateMachine.isStopRequested else { return }
-                self.startRecordingInternal(sessionID: sessionID)
-            }
-        }
-    }
-    
-    /// Actually starts recording (called after permission is confirmed).
-    private func startRecordingInternal(sessionID: UUID) {
         do {
             try recordingService.startRecording()
             recordingSessionID = sessionID

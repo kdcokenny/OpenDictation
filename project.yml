@@ -37,6 +37,8 @@ packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio.git
     exactVersion: "0.15.6"
+  PermissionFlow:
+    path: PermissionFlow
 
 targets:
   OpenDictation:
@@ -71,6 +73,7 @@ targets:
       - package: Sparkle
       - package: LaunchAtLogin
       - package: FluidAudio
+      - package: PermissionFlow
       - framework: deps/whisper.cpp/build-apple/whisper.xcframework
         embed: true
     preBuildScripts:
@@ -110,3 +113,4 @@ schemes:
       config: Debug
       targets:
         - OpenDictationTests
+        - package: PermissionFlow/PermissionFlowTests

@@ -1,0 +1,39 @@
+import AppKit
+import SwiftUI
+
+final class PageWindow: NSWindow {
+    init(flow: PermissionFlow) {
+        super.init(
+            contentRect: CGRect(origin: .zero, size: PageView.size),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        title = flow.content.appName
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        isMovableByWindowBackground = true
+        isReleasedWhenClosed = false
+        standardWindowButton(.miniaturizeButton)?.isHidden = true
+        standardWindowButton(.zoomButton)?.isHidden = true
+        let host = NSHostingView(rootView: LivePage(flow: flow))
+        host.safeAreaRegions = []
+        contentView = host
+        center()
+    }
+}
+
+private struct LivePage: View {
+    let flow: PermissionFlow
+
+    var body: some View {
+        PageView(
+            content: flow.content,
+            title: flow.guides.title,
+            states: flow.states,
+            allow: flow.allow,
+            back: flow.close,
+            finish: flow.close
+        )
+    }
+}

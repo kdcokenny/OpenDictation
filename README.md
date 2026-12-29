@@ -30,7 +30,7 @@ Open Dictation records from a chosen microphone, transcribes the finished record
 - macOS 14 Sonoma or later
 - Apple silicon Mac
 - Microphone permission
-- Accessibility permission for automatic paste and for cancelling with Escape
+- Accessibility permission (**Device Control and Data Access** on macOS 27) for automatic paste and for cancelling with Escape
 
 ## Install
 
@@ -42,7 +42,7 @@ Open Dictation records from a chosen microphone, transcribes the finished record
    xattr -rd com.apple.quarantine /Applications/OpenDictation.app
    ```
 
-4. Launch the app and grant the requested permissions.
+4. Launch the app and click **Allow** for each permission. Settings opens the same page later.
 
 ## Use
 

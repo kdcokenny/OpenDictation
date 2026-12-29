@@ -2,6 +2,7 @@ import SwiftUI
 import KeyboardShortcuts
 import Sparkle
 import LaunchAtLogin
+import PermissionFlow
 
 struct SettingsView: View {
     static let windowSize = NSSize(width: 540, height: 700)
@@ -59,6 +60,13 @@ struct SettingsView: View {
                 }
                 Button("Refresh Microphones") { microphones.refresh() }
                 LaunchAtLogin.Toggle("Launch at Login")
+                LabeledContent("Permissions") {
+                    if PermissionFlow.app.isComplete {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    } else {
+                        Button("Allow…") { PermissionFlow.app.show() }
+                    }
+                }
             }
 
             // MARK: Transcription Mode Section
