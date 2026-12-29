@@ -17,7 +17,7 @@ jobs:
     env:
       APP_PATH: build/Build/Products/Release/OpenDictation.app
       DMG_PATH: ${{ github.workspace }}/OpenDictation.dmg
-      SELF_SIGNED_IDENTITY: OpenDictation
+      SELF_SIGNED_CERTIFICATE_SHA1: 82167E92BA88C0B40433503FB646164B1B17E4B3
 
     steps:
       - name: Check out tagged commit
@@ -107,48 +107,6 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check self-signed certificate
-        id: self-signed
-        if: steps.developer-id.outputs.enabled == 'false'
-        env:
-          SELF_SIGNED_CERTIFICATE_P12: ${{ secrets.SELF_SIGNED_CERTIFICATE_P12 }}
-          SELF_SIGNED_CERTIFICATE_PASSWORD: ${{ secrets.SELF_SIGNED_CERTIFICATE_PASSWORD }}
-        run: |
-          set -euo pipefail
-
-          configured=0
-          for value in \
-            "$SELF_SIGNED_CERTIFICATE_P12" \
-            "$SELF_SIGNED_CERTIFICATE_PASSWORD"; do
-            if [[ -n "$value" ]]; then
-              configured=$((configured + 1))
-            fi
-          done
-
-          if [[ $configured -ne 0 && $configured -ne 2 ]]; then
-            echo "Self-signed signing requires both documented secrets" >&2
-            exit 1
-          fi
-
-          if [[ $configured -eq 2 ]]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Describe signing
-        id: signing
-        run: |
-          set -euo pipefail
-          if [[ "${{ steps.developer-id.outputs.enabled }}" == "true" ]]; then
-            note="Developer ID signed and notarized"
-          elif [[ "${{ steps.self-signed.outputs.enabled }}" == "true" ]]; then
-            note="Self-signed and not notarized"
-          else
-            note="Ad hoc signed and not notarized"
-          fi
-          echo "note=$note" >> "$GITHUB_OUTPUT"
-
       - name: Install build tools
         run: brew install xcodegen create-dmg
 
@@ -201,12 +159,15 @@ jobs:
           echo "keychain_path=$keychain_path" >> "$GITHUB_ENV"
 
       - name: Sign app with self-signed certificate
-        if: steps.self-signed.outputs.enabled == 'true'
+        if: steps.developer-id.outputs.enabled == 'false'
         env:
           SELF_SIGNED_CERTIFICATE_P12: ${{ secrets.SELF_SIGNED_CERTIFICATE_P12 }}
           SELF_SIGNED_CERTIFICATE_PASSWORD: ${{ secrets.SELF_SIGNED_CERTIFICATE_PASSWORD }}
         run: |
           set -euo pipefail
+
+          : "${SELF_SIGNED_CERTIFICATE_P12:?secret is not set}"
+          : "${SELF_SIGNED_CERTIFICATE_PASSWORD:?secret is not set}"
 
           certificate_path="$RUNNER_TEMP/self-signed.p12"
           keychain_path="$RUNNER_TEMP/release-signing.keychain-db"
@@ -232,23 +193,11 @@ jobs:
             --deep \
             --force \
             --entitlements OpenDictation/OpenDictation.entitlements \
-            --sign "$SELF_SIGNED_IDENTITY" \
+            --sign "$SELF_SIGNED_CERTIFICATE_SHA1" \
             "$APP_PATH"
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 
           rm -f "$certificate_path"
-
-      - name: Apply ad hoc signature
-        if: steps.developer-id.outputs.enabled == 'false' && steps.self-signed.outputs.enabled != 'true'
-        run: |
-          set -euo pipefail
-          codesign \
-            --deep \
-            --force \
-            --sign - \
-            --entitlements OpenDictation/OpenDictation.entitlements \
-            "$APP_PATH"
-          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 
       - name: Create DMG
         run: |
@@ -307,7 +256,7 @@ jobs:
           draft: true
           prerelease: ${{ steps.release.outputs.prerelease }}
           body: |
-            Distribution status: ${{ steps.signing.outputs.note }}.
+            Distribution status: ${{ steps.developer-id.outputs.enabled == 'true' && 'Developer ID signed and notarized' || 'Self-signed and not notarized' }}.
 
             The DMG has a valid Sparkle EdDSA signature. Builds that are not Developer ID signed are not notarized and will not pass normal Gatekeeper distribution checks.
 
